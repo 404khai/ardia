@@ -777,6 +777,13 @@ pub fn shape_diagnostics(
     })
 }
 
+fn missing_text(problem: ardia_engine::EngineError) -> String {
+    match problem {
+        ardia_engine::EngineError::MissingService(_) => MISSING.to_owned(),
+        problem => problem.to_string(),
+    }
+}
+
 fn count(consent: &Option<ardia_telemetry::consent::Consent>, field: &'static str) {
     ardia_telemetry::counts::add_for(consent.as_ref(), field, 1);
 }
@@ -825,8 +832,7 @@ fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             }
             Err(problem) => {
                 count(&consent, "cli_tab_tools_engine_missing");
-                let text = problem.to_string();
-                return done(Err(failed(if text.is_empty() { MISSING.to_owned() } else { text })));
+                return done(Err(failed(missing_text(problem))));
             }
         };
         if is_refusal(&read) {
@@ -1156,7 +1162,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             }
             Err(problem) => {
                 clear();
-                return done(Err(missing(problem.to_string(), &consent)));
+                return done(Err(missing(missing_text(problem), &consent)));
             }
         };
         let reply = if !is_refusal(&first) && first.get("painted") == Some(&Value::Bool(true)) {
@@ -1177,7 +1183,7 @@ fn input(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
                 }
                 Err(problem) => {
                     clear();
-                    return done(Err(missing(problem.to_string(), &consent)));
+                    return done(Err(missing(missing_text(problem), &consent)));
                 }
             }
         } else {

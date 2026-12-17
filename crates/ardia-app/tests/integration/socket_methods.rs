@@ -4425,3 +4425,26 @@ fn track_b_socket_methods_forward_delta_network_som_and_act_cleanly() {
         assert_eq!(err.code, "refused", "{method}");
     }
 }
+
+#[test]
+fn a_missing_tab_input_service_asks_the_cli_to_fall_back() {
+    let r = running();
+    let tab = r.open(&r.main_window(), "https://shop.example/");
+    let id = tab.to_string();
+    let call = staying(r.path.clone(), move |client| {
+        client.call(
+            "tabs.hold",
+            json!({ "session": "agent", "tabs": [id], "untilDisconnect": true }),
+        );
+        client.call(
+            "tabs.input",
+            json!({ "tab": id, "action": "click", "x": 3, "y": 4 }),
+        )
+    });
+    let reply = call.reply_while_pumping(&r);
+    assert_eq!(
+        reply["error"]["message"], "This Ardia's engine can't do that yet; update Ardia.",
+        "an engine without ac_tab_input must send the sentinel the CLI's CDP fallback reads: {reply}"
+    );
+    call.leave();
+}
