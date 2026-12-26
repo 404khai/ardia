@@ -20,6 +20,7 @@ fn watched(manager: &Arc<Manager>) -> Arc<HotReloader> {
     let hot = HotReloader::new(manager);
     hot.track(manager.hot_targets());
     assert!(hot.idle(WAIT));
+    assert!(manager.settle_extensions(WAIT));
     hot
 }
 
@@ -336,9 +337,18 @@ fn a_fix_saved_before_the_first_look_starts_a_plugin_that_failed() {
 }
 
 fn official_plugin(data: &Path, manager: &Arc<Manager>) -> std::path::PathBuf {
+    official_plugin_with(data, manager, |_| {})
+}
+
+fn official_plugin_with(
+    data: &Path,
+    manager: &Arc<Manager>,
+    change: impl FnOnce(&Path),
+) -> std::path::PathBuf {
     let dir = manager.official_root().join(WHOLE);
     std::fs::create_dir_all(dir.parent().unwrap()).unwrap();
     std::fs::rename(whole_plugin(data), &dir).unwrap();
+    change(&dir);
     let mut entry = super::super::command_line_fixtures_tests::entry(b"", None);
     entry.name = WHOLE.to_owned();
     manager.set_official_catalog(vec![entry]);
@@ -440,5 +450,64 @@ fn a_later_copy_of_an_official_extension_only_takes_the_files_that_were_checked(
         let said = status.contains(super::super::pillars::CHANGED_SINCE_ITS_CHECK);
         assert_eq!(said, refused, "{case}: {status}");
         manager.shutdown();
+    }
+}
+
+fn declare_extension(dir: &Path, declared: &str, folder: &str) {
+    std::fs::rename(dir.join("ext"), dir.join(folder)).unwrap();
+    let manifest = std::fs::read_to_string(dir.join("plugin.json")).unwrap();
+    let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    manifest["contributes"]["extensions"][0]["path"] = json!(declared);
+    std::fs::write(dir.join("plugin.json"), manifest.to_string()).unwrap();
+    let ext = dir.join(folder);
+    std::fs::write(ext.join("icon.png"), "first").unwrap();
+    let text = r#"{"manifest_version":3,"name":"E","version":"1","permissions":["storage"]}"#;
+    std::fs::write(ext.join("manifest.json"), text).unwrap();
+}
+
+#[test]
+fn an_extension_works_however_its_folder_is_spelled() {
+    for (declared, folder) in [("ext", "ext"), (".ext", ".ext"), ("Ext", "eXt")] {
+        for (official, first_look_done) in
+            [(false, false), (false, true), (true, false), (true, true)]
+        {
+            let case = format!("{declared} for {folder}, {official}, {first_look_done}");
+            let data = tempfile::tempdir().unwrap();
+            let config = tempfile::tempdir().unwrap();
+            let engine = FakeEngine::with_profiles(&["Default"]);
+            let manager = manager(data.path(), config.path(), &engine, false);
+            let change = |dir: &Path| declare_extension(dir, declared, folder);
+            let dir = if official {
+                official_plugin_with(data.path(), &manager, change)
+            } else {
+                let dir = whole_plugin(data.path());
+                change(&dir);
+                dir
+            };
+            if !dir.join(declared).exists() {
+                manager.discover();
+                assert!(manager.enable(WHOLE).is_err(), "{case}");
+                manager.shutdown();
+                continue;
+            }
+            started(&manager, WHOLE);
+            let icon = copied(data.path()).with_file_name("icon.png");
+            let copy = || std::fs::read_to_string(&icon).unwrap_or_default();
+            assert_eq!(copy(), "first", "{case}");
+            let problems = manager.pillars(WHOLE).unwrap().status()["problems"].clone();
+            assert_eq!(problems, json!([]), "{case}");
+            let hot = first_look_done.then(|| watched(&manager));
+            std::fs::write(dir.join(folder).join("icon.png"), "second").unwrap();
+            let hot = hot.unwrap_or_else(|| watched(&manager));
+            if first_look_done {
+                let plan = hot.rescan(WHOLE).expect(&case);
+                assert_eq!(plan.restarts_runtime(), official, "{case}");
+                assert_eq!(apply(&manager, WHOLE, &plan).is_err(), official, "{case}");
+            }
+            assert!(manager.settle_extensions(WAIT), "{case}");
+            assert_eq!(manager.is_running(WHOLE), !official, "{case}");
+            assert_eq!(copy() == "second", !official, "{case}");
+            manager.shutdown();
+        }
     }
 }

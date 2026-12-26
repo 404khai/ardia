@@ -36,13 +36,22 @@ fn tidy(path: &str) -> &str {
     path.trim_start_matches("./").trim_end_matches('/')
 }
 
-fn inside(relative: &str, folder: &str) -> bool {
+fn beneath<'a>(relative: &'a str, folder: &str) -> Option<&'a str> {
     let folder = tidy(folder);
-    !folder.is_empty()
-        && (relative == folder
-            || relative
-                .strip_prefix(folder)
-                .is_some_and(|rest| rest.starts_with('/')))
+    let rest = relative
+        .strip_prefix(folder)
+        .filter(|_| !folder.is_empty())?;
+    if rest.is_empty() {
+        Some(rest)
+    } else {
+        rest.strip_prefix('/')
+    }
+}
+
+fn hidden(relative: &str) -> bool {
+    relative
+        .split('/')
+        .any(|part| part.is_empty() || part.starts_with('.'))
 }
 
 fn extension_of(relative: &str) -> Option<String> {
@@ -56,28 +65,23 @@ pub fn classify(manifest: &ManifestV3, relative: &str) -> Change {
     if relative == MANIFEST_FILE {
         return Change::Manifest;
     }
-    if relative
-        .split('/')
-        .any(|part| part.is_empty() || part.starts_with('.'))
-    {
-        return Change::Ignored;
-    }
     let contributions = &manifest.contributions;
-    if let Some(decl) = contributions
+    let extension = contributions
         .extensions
         .iter()
-        .find(|decl| inside(relative, &decl.path))
-    {
-        return Change::Extension(decl.name.clone());
-    }
+        .find_map(|decl| Some((decl, beneath(relative, &decl.stored_as)?)));
     let page_asset = contributions
         .styles
         .iter()
         .flat_map(|decl| decl.css.iter())
         .chain(contributions.scripts.iter().flat_map(|decl| decl.js.iter()))
         .any(|path| tidy(path) == relative);
-    if page_asset {
-        return Change::PageAssets;
+    match extension {
+        Some((_, rest)) if !rest.is_empty() && hidden(rest) => return Change::Ignored,
+        Some((decl, _)) => return Change::Extension(decl.name.clone()),
+        None if page_asset => return Change::PageAssets,
+        None if hidden(relative) => return Change::Ignored,
+        None => {}
     }
     match extension_of(relative).as_deref() {
         Some("css") => Change::PageAssets,
@@ -107,10 +111,7 @@ pub fn unparsed(changed: &[String]) -> Plan {
     let mut plan = Plan::default();
     for relative in changed {
         let relative = tidy(relative);
-        let hidden = relative
-            .split('/')
-            .any(|part| part.is_empty() || part.starts_with('.'));
-        if !hidden {
+        if !hidden(relative) {
             plan.manifest = true;
             plan.files.push(relative.to_owned());
         }
@@ -187,9 +188,26 @@ mod tests {
 
     #[test]
     fn a_folder_named_like_an_extension_prefix_is_not_inside_it() {
-        assert!(inside("ext/a.js", "ext"));
-        assert!(inside("ext/a.js", "./ext/"));
-        assert!(!inside("extra/a.js", "ext"));
-        assert!(!inside("a.js", ""));
+        assert_eq!(beneath("ext/a.js", "ext"), Some("a.js"));
+        assert_eq!(beneath("ext/a.js", "./ext/"), Some("a.js"));
+        assert_eq!(beneath("tool.crx", "tool.crx"), Some(""));
+        assert_eq!(beneath("extra/a.js", "ext"), None);
+        assert_eq!(beneath("a.js", ""), None);
+    }
+
+    #[test]
+    fn an_extension_is_followed_under_the_name_its_folder_has() {
+        let mut manifest = kitchen_sink();
+        manifest.contributions.extensions[0].stored_as = ".Ext".into();
+        manifest.contributions.styles[0].css = vec![".styles/page.css".into()];
+        assert_eq!(classify(&manifest, ".styles/page.css"), Change::PageAssets);
+        assert_eq!(classify(&manifest, ".styles/other.css"), Change::Ignored);
+        let companion = Change::Extension("companion".into());
+        for file in [".Ext/background.js", ".Ext/icons/16.png"] {
+            assert_eq!(classify(&manifest, file), companion, "{file}");
+        }
+        for file in [".Ext/.background.js.swp", ".Ext/.git/HEAD", ".ext/icon.png"] {
+            assert_eq!(classify(&manifest, file), Change::Ignored, "{file}");
+        }
     }
 }
