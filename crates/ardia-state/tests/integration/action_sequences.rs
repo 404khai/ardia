@@ -2,7 +2,7 @@ use crate::common::{
     T0, World, check_invariants, lost_for_good, pages_taken_from_the_front, reloaded,
 };
 use crate::forgotten_history_keys::{cleared_by, first_lost_history};
-use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate, ProfileLane};
+use ardia_state::actions::{Action, GroupPatch, NewTab, PageUpdate, ProfileLane, ProfilePatch};
 use ardia_state::arrangement::Arrangement;
 use ardia_state::docks::{DockEdge, DockOp};
 use ardia_state::ids::{EntryId, GroupId, IdGen, ProfileId, SplitId, TabId, WindowId};
@@ -1447,6 +1447,95 @@ fn only_two_loose_panes_can_border_a_whole_group_in_separate_splits() {
         ..spec
     };
     assert!(!impossible(&unsplit));
+}
+
+fn sharing_top_apps(profiles: usize) -> World {
+    let mut w = World::new();
+    let home = w.default_profile();
+    let mut all = vec![home.clone()];
+    for n in 1..profiles {
+        let profile = w.create_profile(&format!("Shared {n}"));
+        w.act(Action::ShareProfileData {
+            profile: profile.clone(),
+            with: home.clone(),
+        });
+        all.push(profile);
+    }
+    for profile in all {
+        let patch = ProfilePatch {
+            share_top_apps: Some(true),
+            ..ProfilePatch::default()
+        };
+        w.act(Action::UpdateProfile { profile, patch });
+    }
+    let window = w.open();
+    let app = w.open_tab(&window, "https://app.test/");
+    w.set_pin(&app, Some(TabPin::TILE));
+    w
+}
+
+fn shared_top_apps(s: &BrowserState) -> BTreeSet<(&ProfileId, &str)> {
+    let is_tile = |pin: &Option<TabPin>| pin.as_ref().is_some_and(TabPin::is_tile);
+    let shares = |profile: &ProfileId| s.profiles.get(profile).is_some_and(|p| p.share_top_apps);
+    let shown = s.tabs.values().filter(|t| is_tile(&t.pin));
+    let aside = s.persisted.parked_pins.iter().flat_map(|(profile, park)| {
+        let tiles = park.tabs.iter().filter(|t| is_tile(&t.snapshot.pin));
+        tiles.map(move |t| (profile, t.id.as_str()))
+    });
+    shown
+        .map(|t| (&t.profile_id, t.pin_key()))
+        .chain(aside)
+        .filter(|(profile, _)| shares(profile))
+        .collect()
+}
+
+#[test]
+fn shared_top_apps_stay_when_a_tab_arrives_or_a_window_shows_another_profile() {
+    let mut runner = TestRunner::deterministic();
+    let step = (op(), any::<u8>(), any::<u8>(), 0u8..3);
+    let sequences = proptest::collection::vec(step, 1..60);
+    let mut checked = 0;
+    for n in 0..400 {
+        let steps = sequences.new_tree(&mut runner).expect("steps").current();
+        let mut w = sharing_top_apps(2 + n % 2);
+        for (op, window, profile, kind) in &steps {
+            if let Some(action) = action(&w.state, op) {
+                let _ = w.try_act(action);
+            }
+            let p = pools(&w.state);
+            let (Some(window), Some(profile)) =
+                (pick(&p.windows, *window), pick(&p.profiles, *profile))
+            else {
+                continue;
+            };
+            let (url, background) = (Some("https://behind.test/".to_owned()), *kind > 0);
+            let action = if *kind == 0 {
+                Action::SwitchProfile { window, profile }
+            } else {
+                let tab = NewTab {
+                    url,
+                    profile: Some(profile),
+                    background,
+                    ..NewTab::default()
+                };
+                Action::NewTab { window, tab }
+            };
+            let before = w.state.clone();
+            if w.try_act(action.clone()).is_err() {
+                continue;
+            }
+            checked += 1;
+            let (had, has) = (shared_top_apps(&before), shared_top_apps(&w.state));
+            let gone: Vec<_> = had.difference(&has).collect();
+            assert!(
+                gone.is_empty(),
+                "sequence {n}: {action:?} unpinned {gone:?}"
+            );
+            let lost = lost_for_good(&before, &action, &w.state, w.now);
+            assert!(lost.is_empty(), "sequence {n}: {action:?} lost {lost:?}");
+        }
+    }
+    assert!(checked > 5000, "only {checked} steps were checked");
 }
 
 fn replay(ops: &[Op]) {
