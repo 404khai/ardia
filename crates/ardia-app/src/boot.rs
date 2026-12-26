@@ -556,12 +556,13 @@ fn run_standalone(
     }
     let shell_coordinator = coordinator.clone();
     app.run(move |cx| shell::install(cx, shell_coordinator, wakes, ShellMode::Standalone));
+    let quit_by = std::time::Instant::now() + QUIT_DRAIN.total;
     coordinator.begin_shutdown();
     crate::webkit::page::close_main_pump();
     crate::telemetry::quit();
     crate::profiling::stop();
     coordinator.flush();
-    coordinator.stop_control_socket();
+    coordinator.stop_control_socket_by(quit_by);
     Ok(0)
 }
 
