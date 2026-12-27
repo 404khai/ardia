@@ -239,7 +239,6 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 2000),
     (CONTROL_WRITE_ORDERINGS, 1420),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 1410),
-    ("race_lab::cold_init::class3_sync_cold_init", 1320),
     ("tests::a11y_coverage::old_labels_in_onboarding_checkboxes", 1280),
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 1000),
     ("store::writer_tests::stateright_store::stateright_store", 960),

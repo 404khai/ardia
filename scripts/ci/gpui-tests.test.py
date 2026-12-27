@@ -1636,10 +1636,8 @@ class DiscoveryTest(unittest.TestCase):
             self.assertIn("profile.test.package.ardia-state.opt-level=0", gpui.cargo_test_command(["-p", "ardia-app"], focused=True))
 
     def test_linux_weights_keep_measured_slow_outliers_separated(self):
-        self.assertGreater(
-            gpui.libtest_test_weight(gpui.CONTROL_WRITE_ORDERINGS, "ardia-app"),
-            gpui.libtest_test_weight("race_lab::cold_init::class3_sync_cold_init", "ardia-app"),
-        )
+        self.assertEqual(gpui.libtest_test_weight(gpui.CONTROL_WRITE_ORDERINGS, "ardia-app"), 1420)
+        self.assertEqual(gpui.libtest_test_weight("race_lab::cold_init::class3_sync_cold_init", "ardia-app"), 40)
         self.assertGreaterEqual(
             gpui.libtest_test_weight("tests::ntp_placement::command_t_in_minimalism_after_an_engine_backed_new_tab_opens_the_command_bar", "ardia-ui"),
             650,
@@ -2267,7 +2265,6 @@ class RunnerTest(unittest.TestCase):
         keys = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar"
         displays = "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays"
         placement = "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks"
-        cold_init = "race_lab::cold_init::class3_sync_cold_init"
         ui = [
             *sweeps, titlebar, folds, displays,
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above",
@@ -2285,7 +2282,7 @@ class RunnerTest(unittest.TestCase):
             "action_sequences::any_sequence_of_actions_keeps_the_state_consistent",
         ]
         app = [
-            cold_init,
+            "race_lab::cold_init::class3_sync_cold_init",
             "race_lab::control_writes::class6_a_reply_only_writes_while_its_request_is_still_the_latest",
             "adopt::tests::backup_manifest_scan_and_partial_limits_are_enforced",
             "gpui_chaos_isolation::seeded_shared_top_apps_and_link_isolation",
@@ -2296,7 +2293,7 @@ class RunnerTest(unittest.TestCase):
             ("ardia-state", "integration", ("test",), Path("state"), self.scratch),
             ("ardia-ui", "ardia_ui", ("lib",), Path("ui"), self.scratch),
         ]
-        ordinary = [f"store::fast_{n}" for n in range(1600)]
+        ordinary = [f"store::fast_{n}" for n in range(2880)]
         listings = {Path("app"): app, Path("state"): state + ordinary, Path("ui"): ui}
         with patch.object(gpui, "list_libtests", side_effect=lambda exe, _m, *, ignored=False, **_kw: [] if ignored else listings[exe]):
             jobs, expected, _ = gpui.linux_libtest_jobs(standard, [row[0] for row in standard])
@@ -2304,14 +2301,14 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        leaders = {*sweeps, titlebar, folds, keys, cold_init, gpui.CONTROL_WRITE_ORDERINGS}
+        leaders = {*sweeps, titlebar, folds, keys, placement, gpui.CONTROL_WRITE_ORDERINGS}
         for count in (8, 12):
             partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
             self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
             loads = [sum(j.weight for j in shard) for shard in partitions]
             self.assertLessEqual(max(loads), min(loads) * 1.03)
             if count == 12:
-                slow = leaders | {placement, displays}
+                slow = leaders | {displays}
                 self.assertEqual(sum(any(j.names[0] in slow for j in shard) for shard in partitions), len(slow))
         self.assertEqual(gpui.libtest_test_weight(folds), 1410)
         self.assertEqual(gpui.libtest_test_weight(keys), 880)
