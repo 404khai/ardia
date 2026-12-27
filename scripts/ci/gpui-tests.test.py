@@ -452,21 +452,21 @@ class CoverageTest(unittest.TestCase):
             self.assertEqual(json.loads(mac.read_text()), gpui.report([native, portable], [ignored], [native]))
             gpui.verify(mac, [self.write("linux", [portable], [portable], shard=(1, 1))])
 
-    def test_focused_macos_runs_window_zoom_once_outside_libtest(self):
+    def test_focused_macos_runs_each_window_harness_once_outside_libtest(self):
         macos = self.reports / "macos.json"
-        pair = ("gpui_macos", "window_zoom")
-        exe = self.reports / "window_zoom"
-        standard = [(*pair, ("test",), exe, self.reports)]
-        with patch.object(gpui, "build_all_tests", return_value=({pair: (exe, self.reports)}, standard)) as build, \
+        pairs = [("gpui_macos", "question_keeps_keyboard"), ("gpui_macos", "window_zoom")]
+        built = {pair: (self.reports / pair[1], self.reports) for pair in pairs}
+        standard = [(*pair, ("test",), *built[pair]) for pair in pairs]
+        with patch.object(gpui, "build_all_tests", return_value=(built, standard)) as build, \
                 patch.object(gpui, "list_libtests") as listing, \
                 patch.object(gpui, "run_harness_binary", return_value="") as run, contextlib.redirect_stdout(io.StringIO()):
             gpui.run_macos(["gpui_macos"], macos)
         build.assert_called_once()
-        self.assertEqual(build.call_args.args[1], [pair])
-        self.assertEqual(build.call_args.kwargs["target_flags"], ["--lib", "--test", "window_zoom"])
+        self.assertEqual(build.call_args.args[1], pairs)
+        self.assertEqual(build.call_args.kwargs["target_flags"], ["--lib", "--test", "question_keeps_keyboard", "--test", "window_zoom"])
         listing.assert_not_called()
-        run.assert_called_once_with(exe, self.reports, capture_output=True, cancelled=build.call_args.kwargs["cancelled"])
-        self.assertEqual(json.loads(macos.read_text())["passed"], ["gpui_macos/window_zoom/@harness"])
+        self.assertEqual(sorted(call.args[0].name for call in run.call_args_list), ["question_keeps_keyboard", "window_zoom"])
+        self.assertEqual(json.loads(macos.read_text())["passed"], [f"gpui_macos/{name}/@harness" for _, name in pairs])
 
     def test_macos_serial_groups_and_process_global_tests_run_alone(self):
         serial = ["bundle_script::one", "tests::bundle_script::two", "tests::secret_service_read"]
@@ -4672,7 +4672,7 @@ class ScopeTest(unittest.TestCase):
                 self.assertEqual(set(scope["windows_test_crates_csv" if platform == "windows" else f"{platform}_crates_csv"].split(",")), expected)
             macos = scope["macos_crates_csv"].split(",")
             harnesses = gpui.expected_macos_harnesses(macos)
-            self.assertEqual(gpui.split_macos_harnesses(harnesses), ([("gpui_macos", "window_zoom")], [], [], []))
+            self.assertEqual(gpui.split_macos_harnesses(harnesses), ([("gpui_macos", "question_keeps_keyboard"), ("gpui_macos", "window_zoom")], [], [], []))
         self.assertEqual(gpui.manifest_custom_harnesses("gpui_platform"), {
             "attached_linux", "attached_windows", "attached_macos",
         })
