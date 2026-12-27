@@ -143,6 +143,7 @@ mod profile_swipe;
 mod profile_swipe_backdrop;
 mod profile_switch_reports;
 mod profile_wheel;
+mod readable_address;
 mod reduced_motion;
 mod report_sheet;
 mod root_frames;

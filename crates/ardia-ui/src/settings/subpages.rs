@@ -2352,22 +2352,23 @@ pub fn remove_engine_patch(
 
 pub(crate) struct PasswordRow {
     saved: SavedPassword,
-    origin_lower: String,
+    site_lower: String,
     username_lower: String,
 }
 
 impl PasswordRow {
-    fn new(saved: SavedPassword) -> Self {
+    pub(crate) fn new(saved: SavedPassword) -> Self {
         PasswordRow {
-            origin_lower: saved.origin.to_lowercase(),
+            site_lower: format!("{}\n{}", saved.origin, data::host_label(&saved.origin))
+                .to_lowercase(),
             username_lower: saved.username.to_lowercase(),
             saved,
         }
     }
 
-    fn matches(&self, wanted: &str) -> bool {
+    pub(crate) fn matches(&self, wanted: &str) -> bool {
         wanted.is_empty()
-            || self.origin_lower.contains(wanted)
+            || self.site_lower.contains(wanted)
             || self.username_lower.contains(wanted)
     }
 }
