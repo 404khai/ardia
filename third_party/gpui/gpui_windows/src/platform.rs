@@ -465,7 +465,9 @@ impl WindowsPlatform {
             self.attach_gpu()
                 .unwrap_or_else(|error| panic!("failed to initialize DirectX: {error:#}"));
         }
-        self.early_devices.borrow_mut().take();
+        if let Some(early) = self.early_devices.borrow_mut().as_mut() {
+            early.let_go();
+        }
     }
 
     fn starts_windowed(&self) -> bool {
@@ -1848,6 +1850,7 @@ impl WindowsPlatform {
 
 impl Drop for WindowsPlatform {
     fn drop(&mut self) {
+        drop(self.early_devices.borrow_mut().take());
         if self.is_attached() {
             self.retire_attached_windows();
             ATTACHED_PLATFORM.with(|attached| {
@@ -2416,8 +2419,37 @@ mod tests {
         assert!(platform.early_devices.borrow().is_some());
         platform.set_initial_windowing(WindowingRequest::Headless);
         platform.connect_initially();
-        assert!(platform.early_devices.borrow().is_none());
         assert!(!platform.is_windowed());
+        let early = platform.early_devices.borrow_mut().take();
+        let made_again = take_or_make(early, |_| true, || anyhow::bail!("made again"));
+        assert_eq!(made_again.err().unwrap().to_string(), "made again");
+    }
+
+    #[test]
+    fn a_dropped_platform_leaves_no_graphics_thread_behind() {
+        use std::sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+            mpsc::channel,
+        };
+
+        let platform = WindowsPlatform::new_attached(|| {}).unwrap();
+        let (start, started) = channel();
+        let (hurry, hurried) = channel::<()>();
+        let finished = Arc::new(AtomicBool::new(false));
+        *platform.early_devices.borrow_mut() = Early::start({
+            let finished = finished.clone();
+            move || {
+                start.send(())?;
+                let _ = hurried.recv_timeout(std::time::Duration::from_millis(200));
+                finished.store(true, Ordering::Release);
+                anyhow::bail!("no device")
+            }
+        });
+        started.recv().unwrap();
+        drop(platform);
+        assert!(finished.load(Ordering::Acquire));
+        drop(hurry);
     }
 
     #[test]
