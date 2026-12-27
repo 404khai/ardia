@@ -275,6 +275,8 @@ execution environment.
   within 29 and 35 minutes of `main`'s last save, and builds took 179 to 216 seconds instead of 10 to 75 (#17575). It drops the Arm64 app
   cache too. So `main`'s x64 and Arm64 builds upload the archive they just packed as the unzipped artifact
   `windows-<cpu>-cargo-<toolchain>.tar.zst`, kept 3 days, after their binaries and cache.
+  A `release.yml` run on `main` does the same with its release build as `windows-<cpu>-release-cargo-<toolchain>.tar.zst`, kept 7 days
+  because releases are rarer, and only a versioned build restores it (#18034).
   `rust-env`'s `fallback_artifact` restores the newest one from `main` in 16 parallel parts, only when no cache matched, while Rust installs (#17246).
   Join the parts into a file before unpacking: piping them through Git Bash's `cat` into Windows `tar` took 135 seconds, a file 17.
 - `GPUI Windows (x64)` does the same for its test cache, which Blacksmith dropped 22 minutes after a save (#17583). `main` uploads
