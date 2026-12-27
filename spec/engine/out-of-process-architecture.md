@@ -190,7 +190,7 @@ it without bound), and submitting `Close { tab }` forgets that tab's frame.
 | OS | Variant | Engine side | Shell side |
 |---|---|---|---|
 | macOS | `MacOsCaContext { context_id, width, height, scale_bits }` | `CAContext contextWithCGSConnection:` around the page's root `CALayer` (the same remote-layer path Chromium's GPU process uses for its browser window) | a `CALayerHost` with `contextId` inside the tab's `NSView`, owned by GPUI's native view layer |
-| Windows | `WindowsDxgiHandle { shared_handle, adapter_luid, width, height, scale_bits }` | `IDXGIResource1::CreateSharedHandle` on the page's swap-chain back buffer, duplicated into the shell | `ID3D11Device1::OpenSharedResource1` on the adapter that matches `adapter_luid`, drawn as a GPUI texture or a DirectComposition visual |
+| Windows | `WindowsDxgiHandle { shared_handle, adapter_luid, width, height, scale_bits }` | `DCompositionCreateSurfaceHandle`, with the page's swap chain made on it by `CreateSwapChainForCompositionSurfaceHandle`, duplicated into the shell | `IDCompositionDevice::CreateSurfaceFromHandle` as the content of a DirectComposition visual |
 | Linux | `LinuxDmaBuf { fourcc, modifier, width, height, stride, offset, scale_bits }`; the fd travels with `SCM_RIGHTS` | Viz exports the page's `GpuMemoryBuffer` as a dmabuf | Wayland: `zwp_linux_dmabuf_v1` buffer on a `wl_subsurface`; X11: `EGL_EXT_image_dma_buf_import` into GPUI's wgpu device |
 
 `scale_bits` is an `f32`'s bits so the descriptor stays `Eq` and byte-exact on the wire. A surface frame carries
@@ -219,6 +219,11 @@ hosting makes a subsurface. It binds `zwp_linux_dmabuf_v1` only when the first s
 layout are checked first, since the compositor may end the whole connection over a bad one, and the import uses `create`
 instead of `create_immed`, so a failed import is an event. An import that finishes after its engine was replaced is
 destroyed, and a replaced buffer is destroyed once the compositor releases it.
+
+On Windows the host is `gpui_windows/src/external_surface.rs`: a child window with its own DirectComposition device, so it
+never touches the renderer's. The handle has to be a composition surface. A shared texture (`CreateSharedHandle` and
+`OpenSharedResource1`) can't be a visual's content, so showing one would mean copying it into a swap chain every frame.
+The system compositor picks the adapter, so `adapter_luid` is not needed to show it.
 
 ## Supervision
 
