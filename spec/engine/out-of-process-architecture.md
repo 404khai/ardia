@@ -169,6 +169,23 @@ it without bound), and submitting `Close { tab }` forgets that tab's frame.
 `tab`, `frame_seq` and its epoch. The shell keeps showing the last accepted surface until a newer one is accepted, so
 a slow engine shows a stale page, never a blank or a torn one.
 
+GPUI shows these surfaces through `ExternalSurfaceView` (`third_party/gpui/gpui/src/window/external_surface.rs`). Each OS
+implements `PlatformExternalSurface`: a view of its own that shows one surface, attached through the same native view
+hosting that in-process pages use, so placement, stacking and corners have one implementation. `ExternalSurfaceSlot`
+drives that host. It repeats the epoch and sequence fence at the compositor, detaches the surface when the epoch
+advances, and stays empty for good once closed. A surface the host refuses leaves the one on screen in place.
+`every_four_step_sequence_shows_only_the_newest_surface_of_the_newest_generation` walks every four-step sequence of
+frames, epoch advances and closes against a reference model. A platform without a host answers with an error (#17722
+lists what is left).
+
+Two parts of this API are `unsafe`. A host vouches that `native_view` is a live view its platform can attach, in no other
+hierarchy, for as long as the host lives. A caller of `present` or `show` keeps the frame's file descriptor or handle open
+until the call returns.
+
+On macOS the host is `gpui_macos/src/window/external_surface.rs`: a layer-hosting `NSView` with a flipped page layer, the
+same shape as Chromium's own browser window. A new size on the same context id only changes the `CALayerHost`'s bounds
+and scale. A new context id adds its layer before the old one leaves, in one transaction.
+
 ## Supervision
 
 `Supervisor` (`supervisor.rs`) is a pure state machine over an injected millisecond clock:
