@@ -476,3 +476,26 @@ fn redo_closes_a_folder_that_came_back_whole() {
         assert_eq!(redo, Some(Action::CloseGroup { group }), "pinned {pinned}");
     }
 }
+
+#[test]
+fn redo_that_leaves_a_pinned_folder_alone_closes_nothing_else() {
+    let (mut state, ids, [first, second]) = shared_folder(true);
+    let group = folder_in(&state, &second);
+    act(&mut state, &ids, Action::CloseGroup { group });
+    let older = open_in(&mut state, &ids, &first, Some("https://older.example"));
+    let closed_later = state.apply(close(&older), 3, &ids);
+    closed_later.expect("closes");
+    let mut history = KeyHistory::default();
+    undo(&mut state, &ids, &mut history, &first);
+    undo(&mut state, &ids, &mut history, &second);
+    let newest = history.redo.back();
+    let is_folder = matches!(newest, Some(Redoable::Close(Reopened::Group(_), _)));
+    assert!(is_folder, "the folder came back last");
+    assert!(state.groups.values().all(|g| g.pinned));
+    assert_eq!(urls_in(&state, &second).len(), 2);
+    assert_eq!(history.next_redo(&state), None, "this press does nothing");
+    let Some(Action::CloseTabs { tabs, .. }) = history.next_redo(&state) else {
+        panic!("the next press closes the older tab");
+    };
+    assert_eq!(state.tabs[&tabs[0]].url, "https://older.example");
+}

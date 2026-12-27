@@ -117,7 +117,11 @@ impl KeyHistory {
             if next.is_some() {
                 return next;
             }
+            let is_left_alone = holds_an_open_pinned_folder(state, last);
             self.redo.pop_back();
+            if is_left_alone {
+                return None;
+            }
         }
         None
     }
@@ -179,6 +183,13 @@ fn newest_closed_id(state: &BrowserState, arrangement: &Arrangement) -> Option<E
     state
         .newest_closed(Some(&arrangement.window))
         .map(|entry| entry.id().clone())
+}
+
+fn holds_an_open_pinned_folder(state: &BrowserState, step: &Redoable) -> bool {
+    let Redoable::Close(Reopened::Group(group), _) = step else {
+        return false;
+    };
+    state.groups.get(group).is_some_and(|folder| folder.pinned)
 }
 
 fn tabs_that_came_back(
