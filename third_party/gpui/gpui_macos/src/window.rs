@@ -213,6 +213,10 @@ unsafe fn build_classes() {
                 reset_cursor_rects as extern "C" fn(_, Sel),
             );
             decl.add_method(
+                sel!(cursorUpdate:),
+                cursor_update as extern "C" fn(_, Sel, *mut AnyObject),
+            );
+            decl.add_method(
                 sel!(pressureChangeWithEvent:),
                 handle_view_event as extern "C" fn(_, Sel, *mut AnyObject),
             );
@@ -5150,6 +5154,25 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
 
         let bounds = crate::fast::composition::cursor_rect(&window_state, msg_send![this, bounds]);
         let _: () = msg_send![this, addCursorRect: bounds, cursor: cursor];
+    }
+}
+
+extern "C" fn cursor_update(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+    unsafe {
+        let window_state = get_window_state(this);
+        let own_style = {
+            let lock = window_state.lock();
+            let native_view_decides = native_views::native_view_sets_cursor(&lock)
+                || crate::fast::composition::native_view_sets_cursor(&lock);
+            (!native_view_decides).then_some(lock.cursor_style)
+        };
+        if let Some(style) = own_style {
+            let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+            if current == native_cursor(style) {
+                return;
+            }
+        }
+        let _: () = msg_send![super(this, class!(NSView)), cursorUpdate: event];
     }
 }
 
