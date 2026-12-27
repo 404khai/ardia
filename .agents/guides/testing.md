@@ -391,6 +391,10 @@ a harness's `FAIL …` line. Read the issue before re-running: a listed test can
 issues, and delete the entry in the pull request that closes one. `gpui-tests.test.py` fails when a listed test or message is
 gone from the source.
 
+**One failed test never hides another.** In `GPUI macOS (native)`, a failed harness or libtest chunk is noted, the rest
+still runs, and the job ends with every failure, as the Linux shards do. A timeout, a build error or an interrupt stops
+everything at once, and a test killed by that isn't listed as a failure.
+
 **A CI script waits for its threads through futures, never `Thread.join`.** Up to Python 3.12 (Ubuntu 24.04's `python3`), a
 Ctrl-C that lands in `Thread.join(timeout)` marks the running thread as ended ([python/cpython#90882](https://github.com/python/cpython/issues/90882)),
 so later joins and Python's own exit skip it, and a thread that is still printing crashes the exit with `_enter_buffered_busy`
