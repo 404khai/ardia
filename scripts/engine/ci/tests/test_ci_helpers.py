@@ -2333,7 +2333,8 @@ case "$1 $2" in
   'api repos/o/r/releases/'*) cat "{self.tmp}/release" ;;
   'api repos/o/r/commits/'*) echo {tagged} ;;
   'release download') echo '{{"sha256":"{sha}"}}' >"$9" ;;
-  'issue create'|'pr create') echo https://example.org/1 ;;
+  'pr create') printf '%s\n' "$@" >"{self.tmp}/opened"; echo https://example.org/2 ;;
+  'issue create') echo https://example.org/1 ;;
   *) exit 9 ;;
 esac
 """, 0o755)
@@ -2346,6 +2347,7 @@ esac
         self.assertNotIn("prebuilt.json waits", result.stdout)
         pin = json.loads(self.git("show", "engine-tables/1:scripts/windows/engine/prebuilt.json"))
         self.assertEqual(pin["source"], tagged)
+        self.assertIn(f"| windows x64 | `{key}` | `{sha}` |\n| windows arm64 | `{key}` | `{sha}` |", (self.tmp / "opened").read_text())
 
     def test_the_tag_must_point_at_a_commit_of_the_engine_key(self):
         self.assertEqual(self.check(self.new).returncode, 0)
