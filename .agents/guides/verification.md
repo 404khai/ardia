@@ -199,6 +199,15 @@ Never ship a renderer-sharing default (`--process-per-site`, `--renderer-process
 
 `scripts/tripwire/` records every blocking call the main thread enters in a test or a packaged app, without a rebuild: see [its README](../../scripts/tripwire/README.md).
 
+## Finding what to optimize
+
+`node scripts/perf/telemetry-hotspots.mjs <log.jsonl>...` turns telemetry logs (`Telemetry/local/<day>.jsonl` in the data folder) into Markdown for an issue: FPS drops by activity, component and request line, freezes by their innermost Ardia or Chromium frame, profile switches and launch marks. URLs, titles and other free text in a log are left out, but a value that looks like one of our identifiers (lowercase letters, digits and `_`) is printed, and so are function and source file names from a sample. Read a report before you post it.
+
+- **Pass `--version`** when reading `request_line`: lines move between versions, so one row can otherwise mix two places in the code.
+- **CPU or wait**: a drop is CPU-bound when `work_us` is over one refresh at its own `target_hz`, and wait-bound when `pre_draw_wait_us` is. A row gets a label when at least half its drops qualify, so it can have both or neither. The wait is all of the frame gap that wasn't drawing work, so it isn't always the main thread: it can also be the display link, the compositor, the GPU or the system scheduling Ardia late. Take a `--sample` to see whether the main thread was busy before you look for work to remove there.
+- **Name the functions**: add `--sample <file>` (output of `sample <pid> 5 -file <file>`) and `--dsym <Ardia.app.dSYM>` from that version's `Ardia-<version>-symbols.tar.xz` (Apple Silicon) or `Ardia-<version>-x86_64-symbols.tar.xz` (Intel). The dSYM also names the freezes. It must have the UUID of the build that ran; another build's dSYM is refused, because its names would be wrong. One whose image no recorded stack runs through is left out, and the report says so. Functions that differ only in their generics, closure number or arguments keep separate rows, and so does an unnamed offset seen in two builds. An unnamed frame whose image is missing from the sample is told apart by its address and sample file.
+- **What the counts mean**: at most 6 drops a minute are recorded, so counts rank places and don't measure how often they happen. A freeze still running after 10 seconds can be counted twice, once when it is reported live and once when it ends.
+
 ## Security Boundaries and Telemetry
 
 - **Boundary tests**: any code accepting data from a page, frame, device, app, plugin, or control socket gets a row in `apps/browser/src/boundaries.json` and runs shared hostile inputs checked at the sink.
