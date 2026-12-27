@@ -2607,6 +2607,7 @@ impl AppCoordinator {
         };
         self.bind_tab_seen(&state_tab, tab, state_window, &info, page);
         self.forget_new_tab_offer(tab);
+        self.come_forward_for_web_app_link(&state_tab, tab);
         if engine_new_tab {
             self.arrive_on_engine_new_tab(&state_tab, tab, &info, NewTabHome::Opening);
         } else {
