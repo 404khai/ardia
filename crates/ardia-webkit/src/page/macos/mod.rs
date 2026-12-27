@@ -277,6 +277,7 @@ impl PageDelegate {
             FULLSCREEN_STATE => {
                 if let Some(web) = self.web() {
                     let state: isize = unsafe { msg_send![&*web, fullscreenState] };
+                    note_fullscreen_controller(&web);
                     if self.ivars().retiring_fullscreen.get().is_deferred() {
                         fullscreen_retire_state_changed(self, &web, state);
                         return;
