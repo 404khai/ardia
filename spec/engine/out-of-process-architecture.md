@@ -94,6 +94,11 @@ Messages (`message.rs`):
 | engine → shell | every message | the engine's epoch first |
 | engine → shell | `Ready`, `HeartbeatAck`, `CommandAck`, `NavigationCommitted`, `Surface` | per kind |
 
+The engine's C++ half of this format is `engine/chromium/src/chrome/browser/ardia/ac_ipc_frame.{h,cc}`, compiled into
+the macOS, Linux and Windows engines. `crates/ardia-engine-ipc/tests/fixtures/wire-v1.tsv` holds the exact bytes of every
+message, plus headers and messages both sides must refuse; `wire_fixture.rs` and `test_ipc_frame.py` each check their
+codec against it. A new message adds its row there first.
+
 The command set grows by appending kinds. An unknown kind is refused and logged, never guessed at, so an older shell
 and a newer engine (or the reverse) fail loudly at the frame, not deep in a handler.
 

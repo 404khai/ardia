@@ -8,6 +8,7 @@
     "other-app": "another app on this Mac, through an opened URL, an Apple Event, a notification, or an input event posted while it is in front",
     "plugin": "an approved plugin, within its manifest's permissions",
     "socket": "a same-user process on the control socket while cliControl is on (set by the Command Line plugin's switch in Settings > Plugins, or by Settings > Advanced > Let programs control Ardia where Command Line isn't installed)",
+    "shell-ipc": "the process that started the engine, over the socket pair or pipes it handed the engine at launch",
     "native": "the browser's own native layer, relaying OS input",
     "import": "a file or browser profile the user chose to import",
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
@@ -41,6 +42,18 @@
     "ardia:notification": "WebKit's page-world Notification shim posts it to the isolated world. Any page script can send the same; native ignores the claimed origin and requires the main frame, frameInfo.securityOrigin equal to the top origin and the site's permission set to allow (WebKitTab+Site.swift)"
   },
   "rows": [
+    {
+      "id": "engine-ipc:shell-frame",
+      "source": "shell-ipc",
+      "guard": "The engine's C++ decoder takes a frame only with the AE magic, version 1 and a declared payload of at most 64 KiB, all checked from the 8-byte header before the payload is allocated. Every integer and text read is bounds-checked; an unknown message or command kind, a short payload, a trailing byte or text that isn't UTF-8 is refused. The Rust shell and the C++ engine are both tested against one fixture of accepted and refused bytes.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_ipc_frame.cc#DecodeHeader",
+        "engine/chromium/src/chrome/browser/ardia/ac_ipc_frame.cc#DecodeShellMessage",
+        "engine/chromium/src/chrome/browser/ardia/tests/test_ipc_frame.py#test_the_codec_speaks_the_bytes_the_rust_shell_does",
+        "crates/ardia-engine-ipc/tests/wire_fixture.rs#every_refused_fixture_is_refused"
+      ],
+      "detected": false
+    },
     {
       "id": "socket:doctor-hello",
       "source": "socket",
