@@ -27,6 +27,7 @@
 #include "ardia/desktop/ac_desktop_engine_ops.h"
 #include "ardia/desktop/ac_desktop_extension_view.h"
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
+#include "ardia/desktop/ac_desktop_extension_windows.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_link_to_copy.h"
 #include "ardia/desktop/ac_desktop_swipe_back.h"
@@ -43,7 +44,6 @@
 #include "ardia/linux/ac_linux_component_extension_policy.h"
 #include "ardia/linux/ac_linux_extension_keybindings.h"
 #include "ardia/linux/ac_linux_extension_service.h"
-#include "ardia/linux/ac_linux_extension_windows.h"
 #include "ardia/linux/ac_linux_extensions.h"
 #include "ardia/linux/ac_linux_fd_watch.h"
 #include "ardia/linux/ac_linux_hosted_frame_view.h"
@@ -534,7 +534,7 @@ class PageShortcutHandler : public ui::EventHandler {
 
 class LinuxAppHost : public BrowserCollectionObserver,
                      public TabStripModelObserver,
-                     public linux_app::ExtensionWindowsDelegate {
+                     public ardia::desktop::DesktopExtensionWindowsDelegate {
  public:
   LinuxAppHost() = default;
   LinuxAppHost(const LinuxAppHost&) = delete;
@@ -611,6 +611,14 @@ class LinuxAppHost : public BrowserCollectionObserver,
   std::optional<std::string> DesktopNameOf(Profile* profile) const override {
     return ardia::desktop::DesktopPrivateSessions::Get()->NameForOffer(
         profile, DesktopNameOfProfile(profile));
+  }
+
+  gfx::Rect WindowBounds(uint64_t app_window,
+                         const gfx::Size& described) const override {
+    if (!IsRunningOnWayland()) {
+      return linux_app::X11WindowBoundsInScreen(app_window);
+    }
+    return gfx::Rect(linux_app::WaylandSizeInDip(described));
   }
 
   void EmitToApp(std::string_view topic, base::DictValue payload) override {
@@ -3002,7 +3010,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     result.Set("launchArgs", LaunchArgsList());
     result.Set("keepAlive", keep_alive_ != nullptr);
     base::ListValue capabilities;
-    capabilities.Append(linux_app::kExtensionWindowsCapability);
+    capabilities.Append(ardia::desktop::kExtensionWindowsCapability);
     if (LinuxPrivateClipboard()) {
       capabilities.Append("ArdiaShell.privateClipboard");
     }
@@ -3986,7 +3994,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   ardia::desktop::DesktopHostCore core_;
   std::map<Profile*, std::string> profile_names_;
   std::map<uint64_t, std::string> keyboard_wanted_;
-  linux_app::ExtensionWindows extension_windows_{*this};
+  ardia::desktop::DesktopExtensionWindows extension_windows_{*this};
   PageShortcutHandler page_shortcuts_;
   bool page_shortcuts_watched_ = false;
   std::optional<AppReply> page_watch_;
