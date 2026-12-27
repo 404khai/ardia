@@ -4911,6 +4911,15 @@ class RunnerTest(unittest.TestCase):
                 self.assertEqual(gpui.run_doctests(["-p", "ardia-demo"], ["ardia-demo"]), (0, 0))
             captured.assert_not_called()
 
+    def test_a_dead_test_tree_that_answers_permission_error_still_gets_collected(self):
+        if gpui.os.name == "nt":
+            self.skipTest("needs POSIX process groups")
+        for error in (ProcessLookupError(), PermissionError(1, "Operation not permitted")):
+            process = unittest.mock.Mock(pid=456)
+            with patch.object(gpui.os, "killpg", side_effect=error):
+                gpui.kill_test_tree(process)
+            process.wait.assert_called_once_with(timeout=10)
+
     def test_finish_clippy_ignores_permission_error_on_cancel_without_masking_harness_failure(self):
         if gpui.os.name == "nt":
             self.skipTest("needs POSIX process groups")
