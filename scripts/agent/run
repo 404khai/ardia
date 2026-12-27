@@ -37,6 +37,7 @@
 #                    org, so these can queue. A command that builds Rust there gets a warning, since it compiles cold.
 #   --runner windows|windows-latest|windows-arm  run it under Git Bash with the MSVC Rust toolchain on Blacksmith's Windows
 #                    Server 2025 (x64), GitHub's windows-latest (x64) or windows-11-arm (Arm64); these always go to CI.
+#                    Testing gpui_windows without gpui_platform gets a warning, since that test program can't start.
 #                    Use windows-latest for what needs the desktop, such as film-flow. Windows clippy and tests, then
 #                    attached-window captures:
 #                    scripts/agent/run --runner windows -- scripts/gpui-checks.sh --touched clippy test
@@ -397,6 +398,24 @@ names_a_rust_build() {
 if [[ $runner == macos-26 || $runner == macos-15 ]]; then
   rust_build=$(names_a_rust_build "$@")
   [[ -z "$rust_build" ]] || say "warning: $runner has no Rust build cache, so what $rust_build compiles there starts cold and takes 15 minutes or more, against about 5 on --runner macos. Use --runner macos unless the command needs $runner itself; sending it anyway"
+fi
+
+tests_gpui_windows_alone() {
+  local text="$*" continued=$'\\\n' part
+  text=${text//"$continued"/ }
+  text=${text//[\"\']/ }
+  local tests='(^|[[:space:]/])cargo([[:space:]]+\+[^[:space:]]+)?[[:space:]]+(test|t|nextest)([[:space:]]|$)'
+  local package_flag='(^|[[:space:]])(-p[[:space:]=]*|--package[[:space:]=]+)'
+  local picks_windows="${package_flag}gpui_windows([[:space:]]|$)"
+  local brings_the_manifest="$package_flag(gpui_platform|gpui|ardia-app|ardia-app-host)([[:space:]]|$)"
+  while IFS= read -r part; do
+    [[ "$part" =~ $tests && "$part" =~ $picks_windows ]] || continue
+    [[ "$part" =~ $brings_the_manifest || "$part" =~ (^|[[:space:]])--no-run([[:space:]]|$) ]] || return 0
+  done <<<"${text//[;&|()]/$'\n'}"
+  return 1
+}
+if [[ $runner == windows* ]] && tests_gpui_windows_alone "$@"; then
+  say "warning: tests of gpui_windows alone end at once with STATUS_ENTRYPOINT_NOT_FOUND, because gpui_platform turns on the manifest they need. Use cargo test -p gpui_windows -p gpui_platform --features gpui_windows/test-support --lib; sending it anyway"
 fi
 
 index=$(mktemp "${TMPDIR:-/tmp}/agent-run-index.XXXXXX") || exit 1
