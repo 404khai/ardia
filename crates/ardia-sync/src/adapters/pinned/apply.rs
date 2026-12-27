@@ -692,13 +692,7 @@ pub fn pinned_state(
         .map(|id| TabId::new(id.as_str()))
         .collect();
     remove_quietly(&mut s, &removable);
-    for id in &gone_tabs {
-        if let Some(tab) = tab_mut(&mut s, id) {
-            tab.pin = None;
-            tab.pinned_url = None;
-            tab.pin_key = None;
-        }
-    }
+    super::unpin(&mut s, &gone_tabs);
     for k in changed {
         let key = k
             .strip_prefix(PIN_GROUP)
@@ -897,7 +891,7 @@ pub fn pinned_state(
             None => g
                 .tab_ids
                 .iter()
-                .filter(|id| !in_group.contains(id.as_str()))
+                .filter(|id| !in_group.contains(id.as_str()) && !standalone.contains(*id))
                 .cloned()
                 .collect(),
         };
