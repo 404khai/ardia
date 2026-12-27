@@ -493,6 +493,9 @@ attached harnesses after its libtests, because `attached_linux` checks focus as 
 workers could make it flaky. That shard gets fewer libtests to make up for its longest harness. When a harness gets
 slower, copy its `==> harness ... ended after` time into `LINUX_HARNESS_SECONDS`. `GPUI Linux shards` verifies every
 listed test passed exactly once across all reports.
+`attached_linux` reads the X server over its own connection, and `engine.sync()` waits only for that one. Before it
+reads what GPUI has just changed, wait for the new state with `host.pump_until`, or call `server_applies_gpuis_requests`
+to check the state once (#18125). The lint rule `x11-sync-on-another-connection` rejects the plain `sync()`.
 When tuning `LIBTEST_SINGLETON_WEIGHTS`, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The ten macOS app harnesses share one Cargo target. Run one with
