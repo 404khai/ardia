@@ -243,6 +243,7 @@ LIBTEST_WAITING_TESTS = (
     *(name for name, _ in FIXED_WAITS),
     "shutdown_exit::a_",
     "shutdown_exit::stalled_sync_",
+    "shutdown_exit::usage_counts_stuck_",
     "drain_store_stuck::",
     "hosted_desktop::tests::a_stuck_write_",
     "platform::backend::notifications::freedesktop::tests::an_unanswered_",
@@ -291,6 +292,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::config_matrix::a_motion_case_never_runs_", 370),
     ("shutdown_exit::a_", 350),
     ("shutdown_exit::stalled_sync_", 350),
+    ("shutdown_exit::usage_counts_stuck_", 680),
     ("platform::backend::notifications::freedesktop::tests::an_unanswered_", 350),
     ("drain_store_stuck::", 340),
     ("hosted_desktop::tests::a_stuck_write_", 340),
@@ -340,12 +342,12 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("model_check::group_edits::nesting", 20),
 )
 LINUX_HARNESS_SECONDS = {
-    ("gpui_platform", "attached_linux"): 32,
+    ("gpui_platform", "attached_linux"): 44,
     ("ardia-app", "refusal_dialog_attached"): 3,
     ("ardia-app-host", "fake_engine"): 5,
-    ("ardia-ui", "shots"): 22,
+    ("ardia-ui", "shots"): 23,
 }
-LINUX_WEIGHT_PER_HARNESS_SECOND = 200
+LINUX_WEIGHT_PER_HARNESS_SECOND = 180
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
