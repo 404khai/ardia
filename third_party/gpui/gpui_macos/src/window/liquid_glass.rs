@@ -1444,9 +1444,10 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         if previous.is_none_or(|previous| previous.frame != placement.frame) {
             note("frame");
             let target = rect(placement.frame);
-            if view.frame() != target {
+            let current = view.frame();
+            if current != target {
                 layout_writes::record_in_view(Writer::LiquidGlass, view);
-                if placed && previous.is_some() && view.frame().size == target.size {
+                if placed && previous.is_some() && current.size == target.size {
                     view.setFrameOrigin(target.origin);
                 } else {
                     mutated = true;
@@ -1468,9 +1469,7 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
         }) {
             note("clip");
             mutated |= size_changed
-                || previous.is_none_or(|previous| {
-                    previous.holes != placement.holes || previous.triangle != placement.triangle
-                });
+                || previous.is_none_or(|previous| previous.triangle != placement.triangle);
             set_clip(view, placement);
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
@@ -1492,7 +1491,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
                 || (placement.backing.is_some() && size_changed)
         }) {
             note("backing");
-            mutated = true;
             back_glass(view, placement);
         }
         if mutated {
@@ -3463,6 +3461,67 @@ mod tests {
 
     fn count(calls: &[&str], call: &str) -> usize {
         calls.iter().filter(|recorded| **recorded == call).count()
+    }
+
+    #[test]
+    fn sliding_glass_updates_cutouts_and_backings_without_another_view_layout() {
+        if !liquid_glass_available() {
+            return;
+        }
+        let frame = [0., 0., 400., 300.];
+        let edge = scaled_rect(100., 40., 100., 60.);
+        for group in [None, Some(9)] {
+            let layout = |state: u8| {
+                let x = if state & 1 == 0 { 40. } else { 60. };
+                let mut layout = GlassLayout::new(&[region(1, 3, x, group)], [], 2., frame, DARK);
+                if state & 2 != 0 {
+                    layout = layout.with_holes(&[(3, edge)], 2., frame);
+                }
+                if state & 4 != 0 {
+                    layout = layout.with_backings(&[(1, gpui::rgba(0x336699ff), edge)], 2., frame);
+                }
+                layout
+            };
+            let mut fixture = GlassFixture::new();
+            let mut sync = |state| {
+                with_disabled_actions(|| {
+                    fixture
+                        .glass
+                        .sync(&layout(state), &fixture.host, &fixture.gpui_view);
+                });
+                let view = fixture.glass.views.views().next().unwrap();
+                let layer = layer_of(view).unwrap();
+                let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
+                assert_eq!(mask.is_some(), state & 2 != 0);
+                if let Some(mask) = mask {
+                    let path: *const CGPath = unsafe { msg_send![&*mask, path] };
+                    let visible = unsafe {
+                        CGPath::contains_point(
+                            path.as_ref(),
+                            ptr::null(),
+                            objc2_core_foundation::CGPoint::new(25., 15.),
+                            false,
+                        )
+                    };
+                    assert_eq!(visible, state & 1 == 0);
+                }
+                let backing = backing_sublayer(&layer);
+                assert_eq!(backing.is_some(), state & 4 != 0);
+                if let Some(backing) = backing {
+                    let bounds: NSRect = unsafe { msg_send![&*backing, frame] };
+                    assert_eq!(bounds.origin.x, if state & 1 == 0 { 30. } else { 20. });
+                }
+                fixture.glass.subtree_layouts
+            };
+            let initial = sync(0);
+            for before in 0..8 {
+                for after in 0..8 {
+                    sync(before);
+                    assert_eq!(sync(after), initial, "{group:?} {before} -> {after}");
+                }
+            }
+            fixture.glass.remove();
+        }
     }
 
     #[test]
