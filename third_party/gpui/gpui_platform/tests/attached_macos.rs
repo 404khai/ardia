@@ -360,6 +360,7 @@ mod macos {
         option_keys_reach_a_focused_page_editor();
         option_letters_reach_the_input_method_after_the_keymap_declines_them();
         a_key_down_follows_only_its_own_declined_key_equivalent();
+        the_japanese_language_keys_go_to_appkit_and_nowhere_else();
     }
 
     const FILM_HIDDEN_ARG: &str = "--film-hidden=";
@@ -3699,6 +3700,175 @@ mod macos {
 
         unsafe {
             method_setImplementation(do_command, ORIGINAL_DO_COMMAND.get());
+        }
+        drop(window);
+        drain_window_teardown(platform.as_ref());
+    }
+
+    thread_local! {
+        static APPKIT_KEYS: RefCell<Vec<u16>> = const { RefCell::new(Vec::new()) };
+        static SENT_BACK_TO: Cell<*mut AnyObject> = const { Cell::new(ptr::null_mut()) };
+    }
+
+    extern "C" fn record_appkit_key(_: &AnyObject, _: Sel, event: *mut AnyObject) {
+        let key_code: u16 = unsafe { msg_send![event, keyCode] };
+        APPKIT_KEYS.with_borrow_mut(|keys| keys.push(key_code));
+        let _: () = unsafe { msg_send![SENT_BACK_TO.get(), sendEvent: event] };
+    }
+
+    fn the_japanese_language_keys_go_to_appkit_and_nowhere_else() {
+        const KANA: u16 = 0x68;
+        const EISU: u16 = 0x66;
+        const COMMAND: usize = 1 << 20;
+        const HELD: [usize; 6] = [0, 1 << 16, 1 << 17, 1 << 18, 1 << 19, 1 << 23];
+        let platform = MacPlatform::new_attached();
+        let host_window = host_window(forwarding_window_class());
+        let (window, gpui_view) = open_hosted(&platform, 86, &host_window, None);
+        let gpui_keys = Rc::new(Cell::new(0));
+        let interruptions = Rc::new(Cell::new(0));
+        window.on_input(Box::new({
+            let gpui_keys = gpui_keys.clone();
+            let interruptions = interruptions.clone();
+            move |input| {
+                if matches!(input, PlatformInput::KeySequenceInterrupted) {
+                    interruptions.set(interruptions.get() + 1);
+                }
+                if matches!(input, PlatformInput::KeyDown(_) | PlatformInput::KeyUp(_)) {
+                    gpui_keys.set(gpui_keys.get() + 1);
+                }
+                DispatchEventResult {
+                    propagate: true,
+                    default_prevented: false,
+                    invalidated: false,
+                }
+            }
+        }));
+        SENT_BACK_TO.set(Retained::as_ptr(&host_window).cast_mut());
+        let send_event = unsafe {
+            let method = class_getInstanceMethod(class!(NSApplication), sel!(sendEvent:));
+            let original = method_setImplementation(
+                method,
+                record_appkit_key as extern "C" fn(&AnyObject, Sel, *mut AnyObject)
+                    as *const c_void,
+            );
+            (method, original)
+        };
+        let appkit_keys = || APPKIT_KEYS.take();
+        let key = |kind: usize, key_code: u16, modifiers: usize| -> Retained<AnyObject> {
+            let characters = ns_string(c" ");
+            unsafe {
+                let window_number: isize = msg_send![&*host_window, windowNumber];
+                msg_send![
+                    class!(NSEvent),
+                    keyEventWithType: kind,
+                    location: Point { x: 0., y: 0. },
+                    modifierFlags: modifiers,
+                    timestamp: 0f64,
+                    windowNumber: window_number,
+                    context: ptr::null_mut::<AnyObject>(),
+                    characters: &*characters,
+                    charactersIgnoringModifiers: &*characters,
+                    isARepeat: Bool::NO,
+                    keyCode: key_code
+                ]
+            }
+        };
+        let send = |event: &AnyObject| {
+            let _: () = unsafe { msg_send![&*host_window, sendEvent: event] };
+        };
+        let focus = |view: &AnyObject| {
+            let accepted: Bool = unsafe { msg_send![&*host_window, makeFirstResponder: view] };
+            assert!(accepted.as_bool());
+        };
+
+        focus(unsafe { &*gpui_view });
+        for key_code in [KANA, EISU] {
+            for modifiers in HELD {
+                let down = key(10, key_code, modifiers);
+                let performed: Bool = unsafe { msg_send![gpui_view, performKeyEquivalent: &*down] };
+                assert!(!performed.as_bool(), "the key is no shortcut");
+                assert_eq!(appkit_keys(), [0u16; 0]);
+                send(&down);
+                send(&key(11, key_code, modifiers));
+                assert_eq!(
+                    appkit_keys(),
+                    [key_code],
+                    "AppKit gets the key once, with {modifiers:#x} held"
+                );
+                assert_eq!(gpui_keys.get(), 0, "GPUI never reads it as Space");
+                assert_eq!(interruptions.take(), 1, "a pending shortcut ends");
+            }
+            send(&key(10, key_code, 0));
+            send(&key(11, key_code, COMMAND));
+            assert_eq!(appkit_keys(), [key_code]);
+            assert_eq!(gpui_keys.get(), 0, "Command held later frees no release");
+            interruptions.set(0);
+            send(&key(10, key_code, COMMAND));
+            send(&key(11, key_code, COMMAND));
+            assert_eq!(appkit_keys(), [0u16; 0], "Command keeps its own path");
+            assert_eq!(gpui_keys.take(), 2);
+        }
+        send(&key(10, 49, 0));
+        assert_eq!(appkit_keys(), [0u16; 0]);
+        assert_eq!(gpui_keys.take(), 1, "Space is still a key of GPUI's");
+
+        let frame = Rect {
+            x: 0.,
+            y: 0.,
+            width: 200.,
+            height: 100.,
+        };
+        let text_view: Retained<AnyObject> = unsafe {
+            let bundle: *mut AnyObject = msg_send![
+                class!(NSBundle),
+                bundleWithPath: &*ns_string(c"/System/Library/Frameworks/WebKit.framework")
+            ];
+            let loaded: Bool = msg_send![bundle, load];
+            assert!(loaded.as_bool(), "WebKit loads");
+            let view: *mut AnyObject = msg_send![class!(NSTextView), alloc];
+            Retained::from_raw(msg_send![view, initWithFrame: frame]).expect("a text view")
+        };
+        let web_view: Retained<AnyObject> = unsafe {
+            let class = AnyClass::get(c"WKWebView").expect("WebKit's view");
+            let view: *mut AnyObject = msg_send![class, alloc];
+            Retained::from_raw(msg_send![view, initWithFrame: frame]).expect("a web view")
+        };
+        for view in [&text_view, &web_view] {
+            unsafe {
+                let _: () = msg_send![gpui_view, addSubview: &**view];
+            }
+            focus(view);
+            for key_code in [KANA, EISU] {
+                for modifiers in HELD {
+                    send(&key(10, key_code, modifiers));
+                    assert_eq!(
+                        appkit_keys(),
+                        [key_code],
+                        "{:?} with {modifiers:#x} held",
+                        view.class()
+                    );
+                    assert_eq!(interruptions.take(), 1);
+                    send(&key(11, key_code, modifiers));
+                }
+                send(&key(10, key_code, COMMAND));
+                assert_eq!(
+                    appkit_keys(),
+                    [0u16; 0],
+                    "releases and Command stay with {:?}",
+                    view.class()
+                );
+                assert_eq!(gpui_keys.take(), 0);
+            }
+        }
+        assert_eq!(text_view_string(&text_view), "", "no space is typed");
+
+        focus(unsafe { &*gpui_view });
+        unsafe {
+            method_setImplementation(send_event.0, send_event.1);
+            SENT_BACK_TO.set(ptr::null_mut());
+            for view in [&text_view, &web_view] {
+                let _: () = msg_send![&**view, removeFromSuperview];
+            }
         }
         drop(window);
         drain_window_teardown(platform.as_ref());
