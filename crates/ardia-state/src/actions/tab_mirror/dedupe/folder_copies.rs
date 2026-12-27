@@ -87,7 +87,10 @@ impl Tx<'_> {
         }
     }
 
-    fn rename_saved_folders(&mut self, joined: &HashMap<GroupId, GroupId>) {
+    pub(in crate::actions::tab_mirror) fn rename_saved_folders(
+        &mut self,
+        joined: &HashMap<GroupId, GroupId>,
+    ) {
         if closed_lists_name_one(&self.s.closed, joined) {
             let closed = self.closed_mut();
             let cleaned = closed.private_cleaned.values_mut().flatten();
