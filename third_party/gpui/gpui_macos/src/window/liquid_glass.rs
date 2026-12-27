@@ -1,7 +1,7 @@
 use super::{
     is_macos_version_at_least,
     layout_writes::{self, Writer},
-    visual_effect::set_triangle_path,
+    visual_effect::{set_triangle_path, within_noise},
 };
 use core_foundation::base::{CFType, TCFType};
 use gpui::{
@@ -1520,13 +1520,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
     }
 }
 
-fn group_moves_only(previous: &GroupPlacement, placement: &GroupPlacement) -> bool {
-    previous.bounds[2..4] == placement.bounds[2..4]
-        && previous.clip == placement.clip
-        && previous.spacing == placement.spacing
-        && previous.appearance == placement.appearance
-}
-
 struct GroupOps<'a> {
     host: &'a NSView,
     gpui_view: &'a NSView,
@@ -1588,7 +1581,9 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
         if placed
             && !mutated
             && let Some(previous) = previous
-            && group_moves_only(previous, placement)
+            && previous.clip == placement.clip
+            && previous.spacing == placement.spacing
+            && previous.appearance == placement.appearance
         {
             if previous.bounds == placement.bounds {
                 return;
@@ -1600,7 +1595,10 @@ impl PoolOps<GroupView, GroupPlacement> for GroupOps<'_> {
                 placement.bounds[3],
             ]);
             let frame = group.container.frame();
-            if frame.size == target.size {
+            if within_noise(
+                &placement.bounds[2..],
+                &[frame.size.width, frame.size.height],
+            ) {
                 note("group container");
                 if frame.origin != target.origin {
                     layout_writes::record_in_view(Writer::LiquidGlass, &group.container);
@@ -3887,6 +3885,40 @@ mod tests {
         let mut wider = tiles(-30.);
         wider[1].bounds.size.width = ScaledPixels(140.);
         fixture.sync(&wider);
+        assert!(fixture.glass.subtree_layouts > layouts);
+        fixture.glass.remove();
+    }
+
+    #[test]
+    fn fractional_swipes_keep_glass_group_size_but_slow_growth_reaches_the_container() {
+        let mut fixture = GlassFixture::new();
+        if group_class().is_none() {
+            return;
+        }
+        let tiles = |x: f32, gap: f32| [region(1, 1, x, Some(9)), region(2, 2, x + gap, Some(9))];
+        fixture.sync(&tiles(20., 120.));
+        let layouts = fixture.glass.subtree_layouts;
+        let container = fixture
+            .glass
+            .groups
+            .views()
+            .next()
+            .unwrap()
+            .container
+            .clone();
+        for step in 1..=120 {
+            let x = 20. - step as f32 * 1.37;
+            fixture.sync(&tiles(x, 120.));
+            assert_eq!(container.frame().origin.x, f64::from(x) / 2.);
+            assert_eq!(container.frame().size.width, 110.);
+            assert_eq!(fixture.glass.subtree_layouts, layouts, "{step}");
+        }
+        for step in 1..=32 {
+            let gap = 120. + step as f32 / 1024.;
+            fixture.sync(&tiles(20., gap));
+            let expected = (100. + f64::from(gap)) / 2.;
+            assert!((container.frame().size.width - expected).abs() < 1. / 512.);
+        }
         assert!(fixture.glass.subtree_layouts > layouts);
         fixture.glass.remove();
     }
