@@ -68,7 +68,7 @@ Phase 1 ships the transport in `crates/ardia-engine-ipc`:
 | OS | Channel | Why |
 |---|---|---|
 | macOS, Linux | `socketpair(AF_UNIX, SOCK_STREAM)`; the child's end becomes its stdin only, and the engine reads and writes that one socket (`engine_side_channel`). Its stdout and stderr stay free for logs | Private by construction (no path, no listener, nothing another process can connect to). Anything the engine or a library prints to stdout can't corrupt the stream. Later carries file descriptors with `SCM_RIGHTS` for DMA-BUF planes and shared memory. |
-| Windows | Anonymous pipes on the child's stdin and stdout | Private handles inherited by one child, but anything the engine prints to stdout corrupts the stream until phase 3 moves to a named pipe. That pipe gets a per-launch random name and a DACL for the current user only, so `DuplicateHandle` targets can be exchanged. |
+| Windows | Two one-way named pipes per launch, `\\.\pipe\ardia-engine-<random>-commands` and `-events` (`process/windows/pipes.rs`); the engine finds the name in `ARDIA_ENGINE_PIPE`. Its stdout stays free for logs | The name is random and refused if it already exists, only the current user can open it, remote clients are rejected, and the shell reads and writes nothing until the connected process is the engine it started. It disconnects anything else that opens a pipe first, and the engine retries a busy pipe for up to 2 seconds. The writer thread starts by flushing, which is what makes the shell accept on the command pipe before it has anything to send. Two pipes, because reads and writes on one synchronous pipe handle wait for each other. |
 
 Framing (`frame.rs`) is length-prefixed binary, little-endian:
 
