@@ -354,6 +354,12 @@ class LaunchSwitches(unittest.TestCase):
                 r'AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kCanvas2dDeferredFlush\)',
             )
 
+    def test_the_app_starts_in_its_own_profile_unless_told_otherwise(self):
+        startup = function((WIN / 'main.cc').read_text(), 'void AddLaunchSwitches(')
+        self.assertIn('''  if (!command_line->HasSwitch(switches::kProfileDirectory)) {
+    command_line->AppendSwitchASCII(switches::kProfileDirectory, "Default");
+  }''', startup)
+
     def test_a_relaunch_tells_the_app_about_incognito_and_new_window(self):
         relaunched = function((WIN / 'main.cc').read_text(), 'bool Relaunched(')
         self.assertIn('payload.Set("private", command_line.HasSwitch("incognito"));', relaunched)

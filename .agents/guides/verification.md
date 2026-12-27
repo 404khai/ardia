@@ -52,7 +52,7 @@ Or directly: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/data`
 
 ## Killing Ardia While It Deletes a Profile
 
-`node scripts/agent/kill-while-deleting.mjs --app <Ardia.app or Linux ardia binary>` deletes made-up profiles in a hidden scratch instance, sends SIGKILL after the question is confirmed, during the save and while the data goes, then starts Ardia again and checks that neither the name nor the data is left and that a neighbour sharing the data keeps its own. Run it before a stable release and after changing `crates/ardia-app/src/idle_profiles/deletion.rs`. The question is answered through `ARDIA_TEST=appDialog`, which a build signed for distribution refuses, so use an ad-hoc signed build on a Mac. `--help` lists the kill points and exit statuses.
+`node scripts/agent/kill-while-deleting.mjs --app <Ardia.app or Linux ardia binary>` deletes made-up profiles in a hidden scratch instance, sends SIGKILL after the question is confirmed, during the save and while the data goes, then starts Ardia again and checks that neither the name nor the data is left and that a neighbour sharing the data keeps its own. It first restarts twice without deleting anything and fails when a profile no window uses changes: Ardia then opens profiles for nothing (#18553). Run it before a stable release and after changing `crates/ardia-app/src/idle_profiles/deletion.rs`. The question is answered through `ARDIA_TEST=appDialog`, which a build signed for distribution refuses, so use an ad-hoc signed build on a Mac. `--help` lists the kill points and exit statuses.
 
 ## Driving a Hidden GPUI Build
 
