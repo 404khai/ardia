@@ -210,29 +210,6 @@ WINDOWS_BESIDE_HARNESSES_WEIGHTS = {
 WINDOWS_SINGLETON_WEIGHTS = {
     **WINDOWS_BESIDE_HARNESSES_WEIGHTS,
 }
-CONTENT_BLOCKER_WAITS = tuple((f"content_blocker::tests::{name}", weight) for name, weight in (
-    ("a_start_that_fails_or_hangs_", 680),
-    ("an_engine_that_cannot_say_has_", 680),
-    ("a_blocker_lost_after_", 340),
-    ("a_blocker_started_again_with_no_page_", 340),
-    ("a_blocker_that_is_still_there_", 340),
-    ("a_closed_profile_is_loaded_again_before_", 340),
-    ("a_failed_second_load_", 340),
-    ("a_further_profile_started_again_", 340),
-    ("a_late_word_about_the_blocker_", 340),
-    ("a_new_window_after_the_last_one_closed_", 340),
-    ("a_private_window_brings_the_blocker_back_", 340),
-    ("a_profile_that_still_has_a_page_", 340),
-    ("a_question_", 340),
-    ("a_running_blocker_started_again_", 340),
-    ("a_tab_keeps_its_history_when_its_profile_", 340),
-    ("an_engine_that_cannot_say_starts_", 340),
-    ("an_engine_that_keeps_its_profiles_", 340),
-    ("the_blockers_own_page_", 340),
-    ("adopted_pages::a_page_the_engine_opened_waits_", 1380),
-    ("adopted_pages::a_page_the_engine_opened_joins_and_loads_", 680),
-    ("adopted_pages::", 340),
-))
 FIXED_WAITS = (
     ("control_events::tests::engine_hooks_and_decide_requests_", 510),
     ("control_events::tests::a_hook_route_", 340),
@@ -251,7 +228,7 @@ FIXED_WAITS = (
 )
 LIBTEST_WAITING_LANES = 2
 LIBTEST_WAITING_TESTS = (
-    *(name for name, _ in (*CONTENT_BLOCKER_WAITS, *FIXED_WAITS)),
+    *(name for name, _ in FIXED_WAITS),
     "shutdown_exit::a_",
     "shutdown_exit::stalled_sync_",
     "drain_store_stuck::",
@@ -334,7 +311,6 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("model_check::panes::panes", 170),
     ("fast::tests::oracle::incremental_", 150),
     ("tests::nested_fold::nested_folds_of_400_tabs_", 150),
-    *CONTENT_BLOCKER_WAITS,
     *FIXED_WAITS,
     ("race_lab::control_writes::", 120),
     ("model_check::profiles::profiles", 100),

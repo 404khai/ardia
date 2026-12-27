@@ -2537,10 +2537,10 @@ class RunnerTest(unittest.TestCase):
     def test_linux_timer_waits_leave_every_cpu_worker_to_other_tests(self):
         waits = [
             "shutdown_exit::a_healthy_quit_logs_no_step_as_unfinished",
-            "content_blocker::tests::a_start_that_fails_or_hangs_lets_the_page_go_in_time",
-            "content_blocker::tests::a_question_that_no_page_followed_is_asked_again",
+            "control_events::tests::a_hook_route_keeps_little_ardia_to_a_single_web_link",
+            "pin_handoff::a_pin_isnt_split_after_all_when_another_tab_is_picked_first",
         ]
-        names = [*waits, "race_lab::cold_init::class3_sync_cold_init", "content_blocker::tests::a_failed_start_is_tried_again_when_a_tab_opens", *(f"ordinary{i}" for i in range(60))]
+        names = [*waits, "race_lab::cold_init::class3_sync_cold_init", "content_blocker::tests::a_start_that_fails_or_hangs_lets_the_page_go_in_time", *(f"ordinary{i}" for i in range(60))]
         standard = [("ardia-app", "ardia_app", ("lib",), Path("app"), self.scratch)]
         with patch.object(gpui, "list_libtests", side_effect=[[], names]):
             jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["ardia-app"])
@@ -2579,7 +2579,6 @@ class RunnerTest(unittest.TestCase):
 
     def test_every_linux_test_built_on_a_fixed_wait_runs_in_a_waiting_lane(self):
         source = gpui.REPO / "crates/ardia-app/src"
-        idle = r"\b(?:blocked_and_idle|blocked_and_idle_on|left_without_pages)\("
         hook = r"wait_for\(\s*(?:&buffer\s*,\s*&app|Duration::from_\w+\([^)]+\))\s*,\s*\|_\|\s*false\b|\bpump_for\(\s*[^,]+,\s*Duration::from_\w+\([^)]+\)\s*\)|\ba_link_waiting_on_a_hook_stays_incognito_after_its_window_closes\("
         regression_children = tuple(
             (
@@ -2591,8 +2590,6 @@ class RunnerTest(unittest.TestCase):
             for child in sorted((source / "control_events/regressions").rglob("*.rs"))
         )
         for path, module, waits, least in (
-            ("content_blocker/mod.rs", "content_blocker::tests::", idle, 10),
-            ("content_blocker/tests/adopted_pages.rs", "content_blocker::tests::adopted_pages::", idle, 3),
             ("control_events.rs", "control_events::tests::", hook, 3),
             ("control_events/regressions.rs", "control_events::regressions::", hook, 1),
             *regression_children,
@@ -2607,13 +2604,12 @@ class RunnerTest(unittest.TestCase):
                     self.assertTrue(gpui.LibtestJob("ardia-app", "ardia_app", Path("app"), self.scratch, [name]).waits)
                     self.assertTrue(gpui.is_singleton_libtest(name))
 
-    def test_linux_adopted_page_waits_start_first_and_slow_ui_tests_leave_their_chunks(self):
-        adopted = "content_blocker::tests::adopted_pages::"
-        longest = f"{adopted}a_page_the_engine_opened_waits_for_the_blocker_its_profile_lost"
+    def test_linux_longest_fixed_wait_starts_first_and_slow_ui_tests_leave_their_chunks(self):
+        longest = "control_events::tests::engine_hooks_and_decide_requests_reach_subscribers_like_the_old_app"
         waits = [
             longest,
-            f"{adopted}a_page_the_engine_opened_joins_and_loads_when_the_blocker_cannot_start",
-            f"{adopted}a_page_added_later",
+            "control_events::tests::a_hook_route_keeps_little_ardia_to_a_single_web_link",
+            "control_events::tests::a_link_waiting_on_tab_opening_stays_incognito_after_its_window_closes",
         ]
         slow = [
             "tests::closed_tab_page_focus::no_control_on_an_internal_page_takes_the_keyboard_with_it",
@@ -2630,7 +2626,7 @@ class RunnerTest(unittest.TestCase):
         for name in slow:
             self.assertGreaterEqual(alone[name], 380)
         self.assertEqual(max((job for job in jobs if job.waits), key=lambda job: job.weight).names, [longest])
-        self.assertEqual(max(weight for _, weight in (*gpui.CONTENT_BLOCKER_WAITS, *gpui.FIXED_WAITS)), alone[longest])
+        self.assertEqual(max(weight for _, weight in gpui.FIXED_WAITS), alone[longest])
         shards = [gpui.shard_linux_libtest_jobs(jobs, i, 3, []) for i in (1, 2, 3)]
         self.assertEqual([sum(job.waits for job in shard) for shard in shards], [1, 1, 1])
         self.assertCountEqual([job.identity(n) for shard in shards for job in shard for n in job.names], expected)
