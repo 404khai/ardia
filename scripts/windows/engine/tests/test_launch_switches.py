@@ -366,6 +366,14 @@ class LaunchSwitches(unittest.TestCase):
         self.assertIn('payload.Set("newWindow", command_line.HasSwitch("new-window"));', relaunched)
         self.assertLess(relaunched.index('payload.Set("newWindow"'), relaunched.index('Emit("relaunch", std::move(payload));'))
 
+    def test_a_relaunch_hands_the_app_the_links_only_it_can_open(self):
+        relaunched = function((WIN / 'main.cc').read_text(), 'bool Relaunched(')
+        self.assertEqual(relaunched.count('arguments.push_back('), 1)
+        self.assertEqual(relaunched.count('read_as.push_back('), 1)
+        self.assertNotIn('continue;', relaunched)
+        self.assertRegex(relaunched, r'for \(const std::string& link :\s+ardia::desktop_launch_links::InLaunchOrder\(arguments, read_as\)\) \{\s+urls\.Append\(link\);')
+        self.assertEqual(relaunched.count('urls.Append('), 1)
+
     def test_disk_cache_size_and_feature_switches_preserve_explicit_overrides(self):
         compiler = shutil.which('clang++') or shutil.which('c++')
         if compiler is None:
