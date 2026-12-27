@@ -6164,6 +6164,51 @@ test("engine-series.yml uses blobless sparse checkout, main-only cache save, and
   assert.equal(conv.filter, "blob:none");
 });
 
+test("engine-series.yml runs the checker's test files side by side, one per processor, and fails when any does (#18039)", (t) => {
+  const { run: script } = YAML.parse(workflow("engine-series.yml")).jobs.series.steps.find((step) => step.name === "Checker tests");
+  const real = readdirSync(new URL("../engine/tests/", import.meta.url)).filter((name) => /^test_.*\.py$/.test(name)).sort();
+  assert.ok(real.length >= 7);
+  const run = (files, codes = {}, processors = 3) => {
+    const dir = mkdtempSync(join(tmpdir(), "checker-tests-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    for (const folder of ["bin", "seen", "running", "tmp", "scripts/engine/tests"]) mkdirSync(join(dir, folder), { recursive: true });
+    for (const name of files) writeFileSync(join(dir, "scripts/engine/tests", name), "");
+    writeFileSync(join(dir, "bin/python3"), `#!/usr/bin/env bash
+name=\${3##*/}
+[ "$*" = "-m unittest scripts/engine/tests/$name -v" ] || { echo "asked for $*"; exit 98; }
+[ -e "scripts/engine/tests/$name" ] || { echo "NO TESTS RAN"; exit 5; }
+touch "seen/$name" "running/$name"
+[ "$(ls running | wc -l)" -le ${processors} ] || { echo "more run than there are processors"; exit 96; }
+case "$name" in ${files.map((name, at) => `${name}) group=${Math.min(files.length, (Math.floor(at / processors) + 1) * processors)} ;;`).join(" ")} esac
+for _ in $(seq 200); do
+  if [ "$(ls seen | wc -l)" -ge "$group" ]; then
+    echo "first line of $name"
+    sleep 0.05
+    echo "last line of $name"
+    rm "running/$name"
+    case "$name" in ${Object.entries(codes).map(([name, code]) => `${name}) ${code === "killed" ? "kill -9 $PPID; exit 0" : `exit ${code}`} ;;`).join(" ")} *) exit 0 ;; esac
+  fi
+  sleep 0.05
+done
+echo "$name ran alone"
+exit 97
+`, { mode: 0o755 });
+    writeFileSync(join(dir, "bin/nproc"), `#!/bin/sh\necho ${processors}\n`, { mode: 0o755 });
+    const done = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", script], { cwd: dir, encoding: "utf8", env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, RUNNER_TEMP: join(dir, "tmp") } });
+    return { code: done.status, out: done.stdout };
+  };
+  const shown = (codes = {}) => real.map((name) => {
+    const code = codes[name] === "killed" ? "unknown" : codes[name] ?? 0;
+    const text = `::group::${name} (exit ${code})\nfirst line of ${name}\nlast line of ${name}\n::endgroup::\n`;
+    return code ? `${text}::error::${name} failed with exit ${code}\n` : text;
+  }).join("");
+  for (const processors of [1, 3, real.length + 1]) assert.deepEqual(run(real, {}, processors), { code: 0, out: shown() }, `${processors} processors`);
+  for (const codes of [{ [real[0]]: 1 }, { [real.at(-1)]: 5 }, { [real[1]]: 1, [real[3]]: 139 }, { [real[2]]: "killed" }]) {
+    assert.deepEqual(run(real, codes), { code: 1, out: shown(codes) });
+  }
+  assert.equal(run([], {}).code, 1, "a folder without test files is an error");
+});
+
 test("every series-base cache key changes with every table and pin the engine series check downloads from (#17932, #17948)", (t) => {
   const folder = "~/.cache/ardia/series-base";
   const tables = readdirSync(new URL("../engine/", import.meta.url)).filter((name) => /^series-.*\.tsv$/.test(name)).map((name) => `scripts/engine/${name}`);
