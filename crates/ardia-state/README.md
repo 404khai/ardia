@@ -42,6 +42,14 @@ The Cargo command runs 35 harnesses. CI runs them in two parts, `state-windows` 
 
 The standalone command runs the thirty-sixth proof. It includes the production group unload decision with a model of one window, one visible pane and two group members. It varies tab availability, collapsed state and both minus-button modes. The single-element set checks that only one tab is visible.
 
+## Random action sequences
+
+`any_sequence_of_actions_keeps_the_state_consistent` (`tests/integration/action_sequences.rs`) tries 400 random sequences in a normal run. Some bugs need millions, so after a fix found by it, and before saying that a cause is gone, run it for longer:
+
+`scripts/agent/run --ci --runner ubuntu --timeout 1500 --artifact target/state-hunt -- scripts/agent/state-hunt`
+
+`state-hunt` groups the failures by kind and prints the shortest inputs of each as Rust for a test. `main` still fails in known ways, so run it on `main` as well and compare the kinds. Don't loop `cargo test` for this: proptest saves the first failure and replays it first in every later run.
+
 ## Desktop lifecycles
 
 See [Desktop transition proofs](../ardia-ui/proofs/README.md) for the related fullscreen, focus, drag and group confirmation harnesses. Run `cargo test -p ardia-state --test model_check desktop::` for reducer traces covering tab selection and transfer, rejected group moves, Little Ardia promotion, and split closure with Peek and Cast.
