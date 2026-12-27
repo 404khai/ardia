@@ -247,9 +247,7 @@ impl Tx<'_> {
             return false;
         }
         entries.sort_by_key(|(_, origin)| std::cmp::Reverse(origin.index));
-        for (tab_id, origin) in &entries {
-            self.restore_origin_or_keep_open(window, tab_id, origin);
-        }
+        self.restore_or_keep_open(window, &entries);
         let holding: Vec<GroupId> = self
             .s
             .groups
