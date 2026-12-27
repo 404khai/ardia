@@ -6851,7 +6851,11 @@ class WindowsArchiveTest(unittest.TestCase):
 
     def test_windows_incremental_state_keeps_the_newest_sessions_of_the_slowest_crates(self):
         profile, now = "x86_64-pc-windows-msvc/ci-package", time.time()
-        for crate, ages in (("ardia_app", (3, 2, 1)), ("ardia_ui", (1, 3 * 86400)), ("gpui", (1,))):
+        units = (
+            ("ardia_app", (3, 2, 1)), ("ardia_ui", (1, 2)), ("ardia_state", (2, 1)), ("ardia_engine", (3 * 86400,)),
+            ("integration", (1,)), ("gpui", (1,)),
+        )
+        for crate, ages in units:
             for index, age in enumerate(ages):
                 entry = self.put(f"target/{profile}/incremental/{crate}-{index}/session/query-cache.bin")
                 os.utime(entry.parent.parent, (now - age, now - age))
@@ -6860,7 +6864,7 @@ class WindowsArchiveTest(unittest.TestCase):
             env={**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}, check=True,
         )
         saved = self.target.parent / "windows-incremental"
-        self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-1", "ardia_app-2", "ardia_ui-0"})
+        self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-2", "ardia_ui-0", "ardia_state-1"})
         self.assertTrue((saved / "ardia_ui-0/session/query-cache.bin").is_file())
 
     def staged_unit(self, sessions, others=()):
@@ -6913,7 +6917,11 @@ class WindowsArchiveTest(unittest.TestCase):
     def test_the_windows_test_cache_also_keeps_the_library_and_test_state_of_gpui(self):
         now = time.time()
         shutil.rmtree(self.target / "incremental", ignore_errors=True)
-        for name, age in (("gpui-old", 3), ("gpui-lib", 2), ("gpui-test", 1), ("gpui_windows-0", 1), ("ardia_app-0", 1)):
+        units = (
+            ("gpui-old", 3), ("gpui-lib", 2), ("gpui-test", 1), ("gpui_windows-0", 1),
+            ("ardia_app-old", 3), ("ardia_app-lib", 2), ("ardia_app-test", 1), ("integration-old", 2), ("integration-new", 1),
+        )
+        for name, age in units:
             entry = self.put(f"target/debug/incremental/{name}/session/query-cache.bin")
             os.utime(entry.parent.parent, (now - age, now - age))
         subprocess.run(
@@ -6921,7 +6929,9 @@ class WindowsArchiveTest(unittest.TestCase):
             env={**os.environ, "CARGO_TARGET_DIR": str(self.target.parent)}, check=True,
         )
         saved = self.target.parent / "windows-incremental"
-        self.assertEqual({path.name for path in saved.iterdir()}, {"gpui-lib", "gpui-test", "ardia_app-0"})
+        self.assertEqual({path.name for path in saved.iterdir()}, {
+            "gpui-lib", "gpui-test", "ardia_app-lib", "ardia_app-test", "integration-new",
+        })
 
     def test_non_gpui_and_macos_attached_targets_regression(self):
         packages = gpui.REPO / "scripts/ci/gpui-plan.py"

@@ -403,9 +403,11 @@ MACOS_INCREMENTAL_UNITS = (
     ("integration-", 2), ("macos_harnesses-", 1),
 )
 WINDOWS_INCREMENTAL_UNITS = (
-    ("ardia_app-", 2), ("ardia_ui-", 2), ("ardia_state-", 2), ("ardia_engine-", 2), ("integration-", 1),
+    ("ardia_app-", 1), ("ardia_ui-", 1), ("ardia_state-", 1), ("ardia_engine-", 1),
 )
-WINDOWS_TEST_INCREMENTAL_UNITS = (*WINDOWS_INCREMENTAL_UNITS, ("gpui-", 2))
+WINDOWS_TEST_INCREMENTAL_UNITS = (
+    ("ardia_app-", 2), ("ardia_ui-", 2), ("ardia_state-", 2), ("ardia_engine-", 2), ("integration-", 1), ("gpui-", 2),
+)
 WINDOWS_TESTS_MANIFEST = "manifest.json"
 WINDOWS_TESTS_ARCHIVE = "tests.tar.zst"
 ELF_MAGIC = b"\x7fELF"
