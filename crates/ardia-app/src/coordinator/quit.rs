@@ -102,15 +102,25 @@ impl AppCoordinator {
         let Some(attempt) = *self.quit_attempt.lock() else {
             return;
         };
+        let mut window = None;
         let open = if attempt.handed_to_engine {
-            let asked = self.bridge.lock().prompts.quitting_downloads();
-            self.engine()
-                .is_some_and(|engine| asked.iter().any(|key| engine.events().has_open_prompt(key)))
+            let (asked, asking) = {
+                let bridge = self.bridge.lock();
+                (
+                    bridge.prompts.quitting_downloads(),
+                    bridge.asking_tab.clone(),
+                )
+            };
+            window = asking.and_then(|tab| self.window_of(&tab));
+            window.is_some()
+                || self.engine().is_some_and(|engine| {
+                    asked.iter().any(|key| engine.events().has_open_prompt(key))
+                })
         } else {
             attempt.update_hold_until.is_none()
         };
         if open {
-            self.effect(ShellEffect::ComeForwardToAsk);
+            self.effect(ShellEffect::ComeForwardToAsk { window });
         }
     }
 
