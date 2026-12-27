@@ -99,6 +99,11 @@ the macOS, Linux and Windows engines. `crates/ardia-engine-ipc/tests/fixtures/wi
 message, plus headers and messages both sides must refuse; `wire_fixture.rs` and `test_ipc_frame.py` each check their
 codec against it. A new message adds its row there first.
 
+`ac_ipc_router.{h,cc}` turns those messages into calls on a host. It carries a command out before it acknowledges it, so
+nothing the engine sends after a `Close` is acknowledged comes from the closed tab. A command it can read but not carry
+out (an address Chromium won't load, a size over 16384 pixels, a scale outside 0.25 to 16) is still acknowledged,
+and the router tells its host it was refused. `Resize` is in pixels, and the page is laid out at that size divided by the scale.
+
 The command set grows by appending kinds. An unknown kind is refused and logged, never guessed at, so an older shell
 and a newer engine (or the reverse) fail loudly at the frame, not deep in a handler.
 
