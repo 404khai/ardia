@@ -1,7 +1,7 @@
 use super::*;
 #[cfg(not(any(test, feature = "test-hooks")))]
 use crate::content_rules::on_main_after as look_later;
-use crate::page::lost_step::{PATIENCE_TO_START, Wait};
+use crate::page::lost_step::{Overdue, PATIENCE_TO_START, Wait};
 
 fn is(asked: &Retained<WKNavigation>, navigation: Option<&WKNavigation>) -> bool {
     navigation.is_some_and(|navigation| std::ptr::eq(&**asked, navigation))
@@ -56,6 +56,13 @@ pub(super) fn note_settled(delegate: &PageDelegate, navigation: Option<&WKNaviga
     lost_step.settled(|asked| is(asked, navigation));
 }
 
+pub(super) fn note_landed(delegate: &PageDelegate, web: &WKWebView) {
+    let listed = unsafe { web.backForwardList().currentItem() };
+    if listed.map(|item| unsafe { item.URL() }) == shown_address(web) {
+        delegate.ivars().lost_step.borrow_mut().landed();
+    }
+}
+
 pub(super) fn note_answer(delegate: &PageDelegate, response: &AnyObject) {
     let main: bool = unsafe { msg_send![response, isForMainFrame] };
     if main {
@@ -70,7 +77,7 @@ pub(super) fn note_progress(delegate: &PageDelegate, progress: f64) {
     }
 }
 
-fn watch_lost_step(delegate: &PageDelegate, wait: Option<Wait>) {
+pub(super) fn watch_lost_step(delegate: &PageDelegate, wait: Option<Wait>) {
     let tab = delegate.ivars().tab.borrow().clone();
     if let (Some(tab), Some(Wait { ticket, seconds })) = (tab, wait) {
         let generation = delegate.ivars().generation.get();
@@ -151,9 +158,8 @@ fn look_again(delegate: &PageDelegate, ticket: u64) {
     }
     let runs = unsafe { web.estimatedProgress() } > PROGRESS_BEFORE_START;
     let another_runs = runs && ivars.lost_step.borrow().waits_for_start();
-    let stop_waits = ivars.early_stop.borrow().holding();
     let newer_waits = ivars.first_load.waiting();
-    if !still_loading(&web) || another_runs || stop_waits || newer_waits {
+    if !still_loading(&web) || another_runs || newer_waits {
         return ivars.lost_step.borrow_mut().ended();
     }
     let asking = known_safety(delegate, |s| s.shown.is_some() || !s.waiting.is_empty());
@@ -161,9 +167,59 @@ fn look_again(delegate: &PageDelegate, ticket: u64) {
         let seconds = PATIENCE_TO_START;
         return watch_lost_step(delegate, Some(Wait { ticket, seconds }));
     }
-    let lost = ivars.lost_step.borrow_mut().is_lost(ticket);
-    if lost {
-        ardia_telemetry::counts::count("webkit_lost_history_steps_repeated");
-        queue_delegate_step(delegate, Step::RepeatLost);
+    let stop_waits = ivars.early_stop.borrow().holding();
+    let overdue = ivars.lost_step.borrow_mut().overdue(ticket, stop_waits);
+    match overdue {
+        Some(Overdue::GoAgain) => {
+            ardia_telemetry::counts::count("webkit_lost_history_steps_repeated");
+            queue_delegate_step(delegate, Step::RepeatLost);
+        }
+        Some(Overdue::EndLoad) => {
+            ardia_telemetry::counts::count("webkit_lost_history_steps_stopped");
+            delegate.track_stop(StoppedLoad::forgotten);
+            show_stopped_load(delegate, &web);
+        }
+        None => {}
+    }
+}
+
+pub(super) fn shown_entry(web: &WKWebView) -> Option<Retained<WKBackForwardListItem>> {
+    let listed = unsafe { web.backForwardList().currentItem() }?;
+    let delegate = page_delegate(web)?;
+    let lost_step = delegate.ivars().lost_step.borrow();
+    let shown = lost_step.shown_instead_of(&listed).cloned();
+    Some(shown.unwrap_or(listed))
+}
+
+pub(super) fn shown_at(web: &WKWebView) -> isize {
+    let list = unsafe { web.backForwardList() };
+    let shown = shown_entry(web);
+    if shown == unsafe { list.currentItem() } {
+        return 0;
+    }
+    let (before, after) = unsafe { (list.backList().len(), list.forwardList().len()) };
+    (-(before as isize)..=after as isize)
+        .find(|at| unsafe { list.itemAtIndex(*at) } == shown)
+        .unwrap_or(0)
+}
+
+pub(super) fn entry_beside_shown(
+    web: &WKWebView,
+    by: isize,
+) -> Option<Retained<WKBackForwardListItem>> {
+    unsafe { web.backForwardList().itemAtIndex(shown_at(web) + by) }
+}
+
+pub fn can_go_back(web: &WKWebView) -> bool {
+    match shown_at(web) {
+        0 => unsafe { web.canGoBack() },
+        _ => entry_beside_shown(web, -1).is_some(),
+    }
+}
+
+pub fn can_go_forward(web: &WKWebView) -> bool {
+    match shown_at(web) {
+        0 => unsafe { web.canGoForward() },
+        _ => entry_beside_shown(web, 1).is_some(),
     }
 }

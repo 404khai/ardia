@@ -495,7 +495,7 @@ pub fn still_loading(web: &WKWebView) -> bool {
 }
 
 fn listed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
-    unsafe { web.backForwardList().currentItem().map(|item| item.URL()) }
+    shown_entry(web).map(|item| unsafe { item.URL() })
 }
 
 fn committed_address(web: &WKWebView) -> Option<Retained<NSURL>> {
@@ -550,8 +550,8 @@ pub(super) fn snapshot(web: &WKWebView) -> WebKitNavigation {
             url: current_url(web),
             committed_url: committed_url(web),
             title: web.title().map(|t| t.to_string()).unwrap_or_default(),
-            can_go_back: web.canGoBack(),
-            can_go_forward: web.canGoForward(),
+            can_go_back: can_go_back(web),
+            can_go_forward: can_go_forward(web),
             loading: still_loading(web),
             theme_color: theme_hex(web),
         }

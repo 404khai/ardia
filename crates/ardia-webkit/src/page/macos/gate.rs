@@ -41,8 +41,9 @@ impl StepTarget for OpeningPage {
         };
         let list = unsafe { self.web.backForwardList() };
         let target = match step {
-            Step::Back | Step::LeaveError => unsafe { list.backItem() },
-            Step::Forward => unsafe { list.forwardItem() },
+            Step::Back => entry_beside_shown(&self.web, -1),
+            Step::Forward => entry_beside_shown(&self.web, 1),
+            Step::LeaveError => unsafe { list.backItem() },
             Step::ReachMissedEntry => delegate.ivars().history_step.borrow().missed().cloned(),
             Step::RepeatLost => delegate.ivars().lost_step.borrow_mut().take_lost(),
             Step::Reload { .. } | Step::ProceedThroughError => None,
@@ -55,6 +56,11 @@ impl StepTarget for OpeningPage {
         let shown = Some(current_url(&self.web));
         let (sent, asked) = unsafe {
             match step {
+                Step::Back | Step::Forward if shown_at(&self.web) != 0 => {
+                    let next = target.as_deref();
+                    let sent = next.and_then(|item| self.web.goToBackForwardListItem(item));
+                    (sent, entry)
+                }
                 Step::Back => (self.web.goBack(), entry),
                 Step::Forward => (self.web.goForward(), entry),
                 Step::Reload { from_origin } => match take_error_reload(&delegate) {
@@ -228,13 +234,17 @@ pub(super) fn note_sent(delegate: &PageDelegate, sent: Option<Retained<WKNavigat
 
 pub(super) fn stop_load(delegate: &PageDelegate, web: &WKWebView) {
     delegate.track_stop(StoppedLoad::stop_pressed);
-    delegate.ivars().lost_step.borrow_mut().ended();
+    let wait = delegate.ivars().lost_step.borrow_mut().stopped();
     unsafe { web.stopLoading() };
     let loading = still_loading(web);
     if !delegate.track_stop(|load| load.stop_sent(loading)) {
-        return;
+        return watch_lost_step(delegate, wait);
     }
     ardia_telemetry::counts::count("webkit_stopped_redirects_ended_by_ardia");
+    show_stopped_load(delegate, web);
+}
+
+pub(super) fn show_stopped_load(delegate: &PageDelegate, web: &WKWebView) {
     if delegate.ivars().site_data_navigation.take().is_some() {
         delegate.emit(WebKitEvent::PendingLoadEnded);
     }
