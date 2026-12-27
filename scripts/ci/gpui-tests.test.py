@@ -425,7 +425,7 @@ class CoverageTest(unittest.TestCase):
             self.assertEqual(exe.name, "hotpatch")
             return [] if ignored else ["hotpatch"]
 
-        def run(jobs, *, workers, race_limit, reserved_lanes, cancelled, note):
+        def run(jobs, *, workers, race_limit, reserved_lanes, cancelled, note, gpu):
             self.assertFalse(cancelled.is_set())
             self.assertFalse(reserved_lanes)
             self.assertEqual(race_limit, 1)
@@ -3919,6 +3919,256 @@ class RunnerTest(unittest.TestCase):
                     self.assertEqual(gpui.run_lanes([[lambda: "", harness]], beside=beside, reserved=1), {"a", "b"})
             self.assertFalse(overlap.broken)
 
+    def test_pixel_readers_and_the_harness_that_ends_webkit_never_share_the_gpu(self):
+        ender, shots = next(iter(gpui.MACOS_ENDS_WEBKIT_HARNESSES)), next(iter(gpui.MACOS_READS_GPU_PIXELS_HARNESSES))
+        toast = "platform::toast_icons::case_"
+        for early in (True, False):
+            gpu, seen, lock, busy = gpui.SharedGpu(), [], threading.Lock(), threading.Event()
+
+            @contextlib.contextmanager
+            def using(kind):
+                with lock:
+                    seen.append((kind, +1))
+                busy.wait(0.01)
+                yield
+                with lock:
+                    seen.append((kind, -1))
+
+            def run_job(job):
+                with using("reads" if job.reads_gpu else "other"):
+                    return {job.identity(name) for name in job.names}
+
+            def harness(pair, manifest, **options):
+                kind = {ender: "ends", shots: "reads"}.get((pair, manifest), "other")
+                with using(kind):
+                    return ""
+
+            executables = {pair: pair for pair in (ender, shots, ("ardia-app", "window_layers"))}
+            queue = gpui.LibtestQueue(1, gpu=gpu)
+            names = [f"{toast}{index}" for index in range(12)] + [f"menu_marks::case_{index}" for index in range(12)]
+            queue.add([gpui.LibtestJob("ardia-app", "integration", Path("app"), gpui.REPO, [name]) for name in names])
+            with patch.object(gpui, "run_harness_binary", side_effect=harness):
+                jobs = {pair: gpui.harness_job(executables, pair, gpu=gpu) for pair in executables}
+                lanes = [[jobs[ender], jobs[("ardia-app", "window_layers")]], [jobs[shots]]]
+                beside = lambda: gpui.run_libtest_jobs(queue, workers=4, race_limit=1, run_job=run_job)
+                passed = gpui.run_lanes(lanes if early else lanes[::-1], beside=beside)
+            self.assertEqual(len(passed), 24)
+            running = gpui.Counter()
+            for kind, change in seen:
+                running[kind] += change
+                self.assertFalse(running["reads"] and running["ends"], seen)
+            self.assertEqual((gpu.readers, gpu.enders), (0, 0))
+            self.assertEqual(gpui.Counter(kind for kind, change in seen if change > 0)["reads"], 13)
+
+    def test_every_order_of_gpu_turns_keeps_readers_and_enders_apart_and_gives_each_turn_back(self):
+        pairs = {"ends": next(iter(gpui.MACOS_ENDS_WEBKIT_HARNESSES)), "shots": next(iter(gpui.MACOS_READS_GPU_PIXELS_HARNESSES))}
+        outcomes = set()
+
+        class Actor(threading.Thread):
+            def __init__(self, order, kind):
+                super().__init__(daemon=True)
+                self.order, self.kind, self.at, self.locks = order, kind, "start", 0
+                self.go, self.back = threading.Semaphore(0), threading.Semaphore(0)
+
+            def pause(self, at):
+                self.at = at
+                self.back.release()
+                self.go.acquire()
+
+            def use(self):
+                self.order.inside.append(self.kind)
+                try:
+                    self.pause("inside")
+                    if self.order.fails:
+                        raise ValueError("the test failed")
+                finally:
+                    self.order.inside.remove(self.kind)
+
+            def act(self):
+                gpu = self.order.gpu
+                if self.kind in pairs:
+                    with gpu.turn(pairs[self.kind], self.order.cancelled):
+                        self.use()
+                elif not gpu.start_reading():
+                    return "refused"
+                else:
+                    try:
+                        self.use()
+                    finally:
+                        gpu.stop_reading()
+                return "ran"
+
+            def run(self):
+                self.go.acquire()
+                try:
+                    ending = self.act()
+                except (gpui.TestStopped, ValueError) as error:
+                    ending = type(error).__name__
+                outcomes.add((self.kind, ending))
+                self.at = "ended"
+                self.back.release()
+
+        class Turns:
+            def __enter__(self):
+                actor = threading.current_thread()
+                actor.locks += 1
+                actor.pause("locks")
+
+            def __exit__(self, *error):
+                return False
+
+            def notify_all(self):
+                pass
+
+            def wait(self, timeout):
+                threading.current_thread().pause("waits")
+
+        class Order:
+            def __init__(self, test, fails):
+                self.test, self.fails, self.inside = test, fails, []
+                self.gpu, self.cancelled = gpui.SharedGpu(), threading.Event()
+                self.gpu.changed = Turns()
+                self.actors = {kind: Actor(self, kind) for kind in (*pairs, "reads")}
+                for actor in self.actors.values():
+                    actor.start()
+
+            def choices(self):
+                running = [kind for kind, actor in self.actors.items() if actor.at != "ended"]
+                return running if self.cancelled.is_set() else [*running, "cancel"]
+
+            def step(self, choice):
+                if choice == "cancel":
+                    return self.cancelled.set()
+                readers, enders = self.gpu.readers, self.gpu.enders
+                actor = self.actors[choice]
+                actor.go.release()
+                self.test.assertTrue(actor.back.acquire(timeout=30), "an actor is stuck")
+                self.test.assertFalse("ends" in self.inside and len(self.inside) > 1, self.inside)
+                self.test.assertFalse(enders and self.gpu.readers > readers, "a reader went before a waiting harness")
+
+            def state(self):
+                actors = tuple((actor.at, actor.locks) for actor in self.actors.values())
+                return actors, self.gpu.readers, self.gpu.enders, self.cancelled.is_set()
+
+            def finish(self):
+                for _ in range(20):
+                    for kind in [kind for kind in self.choices() if kind != "cancel"]:
+                        self.step(kind)
+                self.test.assertEqual({actor.at for actor in self.actors.values()}, {"ended"})
+                self.test.assertEqual((self.gpu.readers, self.gpu.enders, self.inside), (0, 0, []))
+
+        with contextlib.redirect_stdout(io.StringIO()):
+            for fails in (False, True):
+                seen, orders = set(), [()]
+                while orders:
+                    path = orders.pop()
+                    order = Order(self, fails)
+                    for choice in path:
+                        order.step(choice)
+                    state = order.state()
+                    if state not in seen:
+                        seen.add(state)
+                        orders += [(*path, choice) for choice in order.choices()]
+                    order.finish()
+        ran = {(kind, ending) for kind in ("ends", "shots", "reads") for ending in ("ran", "ValueError")}
+        self.assertEqual(outcomes, ran | {("ends", "TestStopped"), ("shots", "TestStopped"), ("reads", "refused")})
+
+    def test_a_waiting_webkit_harness_goes_next_and_stops_with_the_run(self):
+        ender = next(iter(gpui.MACOS_ENDS_WEBKIT_HARNESSES))
+        gpu, cancelled, stopped = gpui.SharedGpu(), threading.Event(), []
+        self.addCleanup(cancelled.set)
+        self.assertTrue(gpu.start_reading())
+
+        def end():
+            try:
+                with gpu.turn(ender, cancelled):
+                    stopped.append("ran")
+            except gpui.TestStopped:
+                stopped.append("stopped")
+
+        for ending in ("stopped", "ran"):
+            thread = threading.Thread(target=end, daemon=True)
+            thread.start()
+            with gpu.changed:
+                self.assertTrue(gpu.changed.wait_for(lambda: gpu.enders, timeout=10))
+            self.assertFalse(gpu.start_reading(), "a new reader would keep the harness waiting")
+            cancelled.set() if ending == "stopped" else gpu.stop_reading()
+            thread.join(timeout=10)
+            self.assertEqual((stopped, gpu.enders), ([ending], 0))
+            stopped.clear()
+            cancelled.clear()
+        self.assertTrue(gpu.start_reading())
+
+    def test_a_run_never_waits_for_pixel_readers_of_another_run(self):
+        ender = next(iter(gpui.MACOS_ENDS_WEBKIT_HARNESSES))
+        left_over = gpui.LibtestQueue(1)
+        left_over.add([gpui.LibtestJob("gpui_apple", "gpui_apple", Path("apple"), gpui.REPO, ["fast::case"])])
+        self.assertTrue(left_over.take().reads_gpu)
+        self.assertEqual(left_over.gpu.readers, 1)
+        cancelled = threading.Event()
+        limit = threading.Timer(10, cancelled.set)
+        limit.start()
+        self.addCleanup(limit.cancel)
+        with patch.object(gpui, "run_harness_binary", return_value="ran"):
+            job = gpui.harness_job({ender: (Path("app"), gpui.REPO)}, ender, cancelled=cancelled, gpu=gpui.StreamedTests().gpu)
+            self.assertEqual(job(), "ran")
+
+    def test_every_macos_queue_and_harness_shares_the_gpu_of_its_run(self):
+        tree = ast.parse(Path(gpui.__file__).read_text())
+        parts = [node for node in tree.body if getattr(node, "name", "") in ("MacosTests", "run_macos_tests")]
+        self.assertEqual(len(parts), 2)
+        shared = ("LibtestQueue", "harness_job", "harness_lanes", "run_libtest_jobs")
+        calls = [
+            node for part in parts for node in ast.walk(part)
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") in shared
+        ]
+        self.assertEqual({call.func.id for call in calls}, set(shared))
+        for call in calls:
+            given = [ast.unparse(keyword.value) for keyword in call.keywords if keyword.arg == "gpu"]
+            self.assertIn(given, (["self.gpu"], ["streaming.gpu"]), f"line {call.lineno}")
+
+    def test_a_gpu_hang_names_the_process_macos_blames(self):
+        facts = "Date/Time:  Sun Dec 27\nApplication:  \nPath:  /x/com.apple.WebKit.GPU\n"
+        waited = []
+
+        def root(*command):
+            if command[0] == "cat":
+                return f"Event: GPU Reset\n{facts}Version: 1\n"
+            return "/logs/Kernel_0.gpuRestart\n" + ("/logs/Kernel_1.gpuRestart\n" if len(waited) > 2 else "")
+
+        with patch.object(gpui, "read_as_root", side_effect=root), patch.object(gpui.time, "sleep", side_effect=waited.append):
+            told = gpui.gpu_resets(gpui.recent_gpu_resets())
+        self.assertEqual(len(waited), 3, "macOS writes a report a moment after the hang, and an earlier one isn't it")
+        self.assertEqual(f"{told}\n", f"GPU reset Kernel_1.gpuRestart\n{facts}")
+
+    def test_a_failure_is_kept_when_the_reports_cannot_be_read(self):
+        for problem in (FileNotFoundError("sudo"), PermissionError("sudo"), subprocess.TimeoutExpired("sudo", 10)):
+            with patch.object(gpui.subprocess, "run", side_effect=problem):
+                self.assertEqual(gpui.recent_gpu_resets(), set())
+                self.assertIn("no new GPU reset report", gpui.gpu_resets(set(), wait=0))
+
+    def test_only_a_failed_mac_run_with_a_gpu_hang_reads_the_reports(self):
+        options = {"cwd": gpui.REPO, "env": os.environ.copy(), "timeout": 30, "label": "hang"}
+        for platform, text, code in itertools.product(("darwin", "linux"), (gpui.GPU_HANG, "fine"), (0, 1)):
+            command = [sys.executable, "-c", f"print('{text}'); raise SystemExit({code})"]
+            with (
+                patch.object(gpui, "gpu_resets", side_effect=lambda earlier: f"blamed after {sorted(earlier)}"),
+                patch.object(gpui, "recent_gpu_resets", return_value={"old"}),
+                patch.dict(os.environ, {"CI": "true"}), patch.object(gpui.sys, "platform", platform),
+            ):
+                _, output = gpui.run_logged(command, **options)
+            self.assertEqual("blamed after ['old']" in output, (platform, text, code) == ("darwin", gpui.GPU_HANG, 1))
+
+    def test_a_slow_look_at_earlier_resets_counts_against_the_test_deadline(self):
+        order = []
+        with (
+            patch.object(gpui, "recent_gpu_resets", side_effect=lambda: order.append("looked") or set()),
+            patch.object(gpui, "bounded", side_effect=lambda timeout, label: order.append("limit") or timeout),
+            patch.dict(os.environ, {"CI": "true"}), patch.object(gpui.sys, "platform", "darwin"),
+        ):
+            gpui.run_logged([sys.executable, "-c", ""], cwd=gpui.REPO, env=os.environ.copy(), timeout=30, label="late")
+        self.assertEqual(order, ["looked", "limit"])
+
     def test_a_failed_lane_still_waits_for_the_others_and_reports_every_failure(self):
         def broken():
             raise ValueError("harness one failed")
@@ -4006,6 +4256,7 @@ class RunnerTest(unittest.TestCase):
             self.assertFalse(kwargs.pop("cancelled").is_set())
             self.assertEqual(len(kwargs.pop("reserved_lanes")), foreground_lanes)
             self.assertTrue(callable(kwargs.pop("note")))
+            self.assertIsInstance(kwargs.pop("gpu"), gpui.SharedGpu)
             self.assertEqual(kwargs, {"workers": 3, "race_limit": 1})
             headless_started.wait()
             concurrent.wait()
@@ -4079,7 +4330,7 @@ class RunnerTest(unittest.TestCase):
             self.note(exe.name)
             return ["bundle_script::a"]
 
-        def run(jobs, *, workers, race_limit, reserved_lanes, cancelled, note):
+        def run(jobs, *, workers, race_limit, reserved_lanes, cancelled, note, gpu):
             self.assertFalse(cancelled.is_set())
             self.assertFalse(reserved_lanes)
             self.assertEqual(self.events, [*packages, "clippy"])
