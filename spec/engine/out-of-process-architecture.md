@@ -191,6 +191,12 @@ On macOS the host is `gpui_macos/src/window/external_surface.rs`: a layer-hostin
 same shape as Chromium's own browser window. A new size on the same context id only changes the `CALayerHost`'s bounds
 and scale. A new context id adds its layer before the old one leaves, in one transaction.
 
+On Wayland the host is `gpui_linux/src/linux/wayland/external_surface.rs`: a `wl_surface` of its own that the native view
+hosting makes a subsurface. It binds `zwp_linux_dmabuf_v1` only when the first surface is made. The format, modifier and
+layout are checked first, since the compositor may end the whole connection over a bad one, and the import uses `create`
+instead of `create_immed`, so a failed import is an event. An import that finishes after its engine was replaced is
+destroyed, and a replaced buffer is destroyed once the compositor releases it.
+
 ## Supervision
 
 `Supervisor` (`supervisor.rs`) is a pure state machine over an injected millisecond clock:
