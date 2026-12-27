@@ -639,3 +639,56 @@ fn a_folder_and_the_one_around_it_come_back_together_for_a_newer_move() {
         },
     );
 }
+
+#[test]
+fn a_new_folder_keeps_its_pages_and_stays_out_of_the_one_that_was_ungrouped_later() {
+    const SECOND: &str = "https://second.example/";
+    let now = ardia_state::store::now_ms();
+    for case in 0..8 {
+        let [brings_it_back, second_is_first, has_a_new_page] =
+            [1, 2, 4].map(|bit| case & bit != 0);
+        let ([stays, rejoins], folder) = two_computers();
+        let tab = open(&stays, SECOND);
+        let pin = Some(TabPin::Row);
+        edit(&stays, Action::SetPin { tab, pin });
+        settle(&[&stays, &rejoins]);
+        rejoins.engine.stop(false);
+        let mut inside = vec![tab_at(&rejoins, MAIL)];
+        if has_a_new_page {
+            inside.push(open(&rejoins, PLAN));
+        }
+        group(&rejoins, "New", inside);
+        nest(&rejoins, "New", "Work");
+        change_next(&stays, &rejoins, now);
+        let work = self::folder(&stays, "Work");
+        edit(&stays, Action::Ungroup { group: work });
+        stays.cycles(1);
+        change_next(&rejoins, &stays, now);
+        if brings_it_back {
+            let tabs = vec![tab_at(&rejoins, SECOND)];
+            let group = self::folder(&rejoins, "Work");
+            edit(&rejoins, Action::DropIntoGroup { group, tabs });
+        }
+        if second_is_first {
+            let order = Action::MoveTabs {
+                tabs: vec![tab_at(&rejoins, SECOND)],
+                window: window(&rejoins),
+                before: Some(tab_at(&rejoins, DOCS)),
+            };
+            edit(&rejoins, order);
+        }
+        let own = pins(&rejoins.store.snapshot());
+        assert!(own.contains(&format!("Work/New {MAIL}")), "{own:?}");
+        let found = meet(&rejoins, &stays, &folder);
+        let second = if brings_it_back { "Work" } else { "" };
+        let mut want = vec![format!("{second} {SECOND}"), format!("New {MAIL}")];
+        if has_a_new_page {
+            want.push(format!("New {PLAN}"));
+        }
+        want.sort();
+        assert_eq!(
+            found, want,
+            "{brings_it_back} {second_is_first} {has_a_new_page}"
+        );
+    }
+}
