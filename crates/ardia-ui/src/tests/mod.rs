@@ -238,6 +238,7 @@ mod tab_strip_close;
 mod tab_switch_parts;
 mod tab_switcher_keys;
 mod tab_switcher_page_focus;
+mod text_fields_assistive;
 mod text_replacements;
 mod theme_blend_frames;
 mod theme_hex;
