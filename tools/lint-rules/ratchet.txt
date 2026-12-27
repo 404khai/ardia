@@ -7,8 +7,6 @@ os-split-outside-adapter crates/ardia-state/src/shortcuts.rs 6 history: the shar
 os-split-outside-adapter crates/ardia-state/src/shortcuts/text_fields.rs 1 native: Option types characters on macOS
 os-split-outside-adapter crates/ardia-state/src/sync_api.rs 2 history: Google Drive and the old iCloud folder are macOS only by choice
 os-split-outside-adapter crates/ardia-sync/src/policy.rs 1 history: sync defaults per OS in one table
-os-split-outside-adapter crates/ardia-ui/src/content/peek_overlay.rs 1 history: passes the current OS to a shared shortcut function; one entry point without it is enough
-os-split-outside-adapter crates/ardia-ui/src/content/toolbar_menus.rs 1 history: copying a screenshot is offered only on macOS
 os-split-outside-adapter crates/ardia-ui/src/keybindings.rs 23 history: Command or Control as the main key, asked in 23 places; one primary key value would do
 os-split-outside-adapter crates/ardia-ui/src/keybindings/plugins.rs 2 history: Command or Control as the main key; keybindings.rs has it
 os-split-outside-adapter crates/ardia-ui/src/little_ardia/mod.rs 1 history: which commands Little Ardia takes per OS
@@ -18,7 +16,6 @@ os-split-outside-adapter crates/ardia-ui/src/settings/mod.rs 6 history: passes t
 os-split-outside-adapter crates/ardia-ui/src/settings/rows.rs 1 history: the MacOnly condition; a capability in ardia_state::platform fits
 os-split-outside-adapter crates/ardia-ui/src/sidebar/app_menu.rs 1 native: macOS has a menu bar instead of this button
 os-split-outside-adapter crates/ardia-ui/src/sidebar/mod.rs 1 history: which toolbar buttons show; a capability in ardia_state::platform fits
-os-split-outside-adapter crates/ardia-ui/src/sidebar/update_button.rs 1 history: only macOS prepares a downloaded update early
 os-split-outside-adapter crates/ardia-ui/src/window/caption_buttons.rs 1 native: where the OS puts the window buttons
 os-split-outside-adapter crates/ardia-ui/src/window/extension_new_tab_keys.rs 3 history: Command or Control as the main key; keybindings.rs has it
 os-split-outside-adapter crates/ardia-ui/src/window/page_overlays.rs 1 history: a Unix open flag; ardia_fs::fs_modes wraps it
