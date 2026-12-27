@@ -6863,6 +6863,53 @@ class WindowsArchiveTest(unittest.TestCase):
         self.assertEqual({path.name for path in saved.iterdir()}, {"ardia_app-1", "ardia_app-2", "ardia_ui-0"})
         self.assertTrue((saved / "ardia_ui-0/session/query-cache.bin").is_file())
 
+    def staged_unit(self, sessions, others=()):
+        unit = self.target / "incremental/ardia_ui-0"
+        for name, age in sessions.items():
+            self.put(f"{unit.relative_to(self.root)}/{name}/query-cache.bin")
+            self.put(f"{unit.relative_to(self.root)}/{name.rpartition('-')[0]}.lock", b"")
+            os.utime(unit / name, (1000 - age, 1000 - age))
+        for name in others:
+            self.put(f"{unit.relative_to(self.root)}/{name}")
+        return unit
+
+    def stage_unit(self, unit):
+        os.utime(unit, (1000, 1000))
+        self.assertTrue(gpui.stage_incremental("windows-incremental", (("ardia_ui-", 1),)))
+        saved = self.target.parent / "windows-incremental/ardia_ui-0"
+        self.assertEqual(saved.stat().st_mtime, 1000, "pruning must not make an old unit look fresh")
+        return {path.name for path in saved.iterdir()}
+
+    def test_staged_incremental_state_drops_crashed_sessions_and_keeps_the_newest_completed_one(self):
+        unit = self.staged_unit({"s-h1-aa-working": 1, "s-h0-bb-svh0": 2})
+        self.assertEqual(self.stage_unit(unit), {"s-h0-bb-svh0", "s-h0-bb.lock"})
+        self.assertTrue((self.target.parent / "windows-incremental/ardia_ui-0/s-h0-bb-svh0/query-cache.bin").is_file())
+
+    def test_staged_incremental_state_drops_superseded_sessions_and_leaves_other_files_alone(self):
+        others = ("session/query-cache.bin", "s-notes/keep.bin", "s-a-b-c-d/keep.bin", "other.lock")
+        unit = self.staged_unit({"s-h0-aa-svh0": 3, "s-h1-bb-svh1": 2, "s-h2-cc-svh2": 1, "s-h3-dd-svh3": 1}, others)
+        self.assertEqual(self.stage_unit(unit), {
+            "s-h3-dd-svh3", "s-h3-dd.lock", "session", "s-notes", "s-a-b-c-d", "other.lock",
+        })
+
+    def test_staged_incremental_state_with_only_crashed_sessions_keeps_none(self):
+        self.assertEqual(self.stage_unit(self.staged_unit({"s-h0-aa-working": 2, "s-h1-bb-working": 1})), set())
+
+    @unittest.skipIf(os.name == "nt", "creating symlinks on Windows needs a privilege")
+    def test_pruning_incremental_sessions_never_follows_symlinks(self):
+        outside = self.put("outside/query-cache.bin")
+        lock = self.put("outside.lock")
+        unit = self.staged_unit({"s-h0-aa-svh0": 2, "s-h1-bb-svh1": 1})
+        (unit / "s-h0-aa-svh0/linked").symlink_to(outside.parent, target_is_directory=True)
+        os.utime(unit / "s-h0-aa-svh0", (998, 998))
+        links = ("s-h2-cc-working", "s-h3-dd-svh3")
+        for name in links:
+            (unit / name).symlink_to(outside.parent, target_is_directory=True)
+        (unit / "s-h4-ee.lock").symlink_to(lock)
+        self.assertEqual(self.stage_unit(unit), {"s-h1-bb-svh1", "s-h1-bb.lock", "s-h4-ee.lock", *links})
+        self.assertTrue(outside.is_file())
+        self.assertTrue(lock.is_file())
+
     def test_the_windows_test_cache_also_keeps_the_library_and_test_state_of_gpui(self):
         now = time.time()
         shutil.rmtree(self.target / "incremental", ignore_errors=True)

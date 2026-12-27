@@ -569,6 +569,7 @@ LEGACY_ARTIFACT = re.compile(
 )
 
 
+RUSTC_SESSION = re.compile(r"(s-[0-9a-z]+-[0-9a-z]+)(?:-([0-9a-z]+)|\.lock)")
 TEST_TARGETS = ("test-lib-", "test-bin-", "test-integration-test-")
 
 
@@ -993,6 +994,26 @@ def require_incremental(build):
         raise ValueError(f"{build} left no incremental state to cache; set CARGO_INCREMENTAL=1, because Cargo ignores per-package overrides on CI")
 
 
+def prune_incremental_sessions(unit):
+    before = unit.stat()
+    sessions, locks = {}, {}
+    for path in sticky_children(unit):
+        match = RUSTC_SESSION.fullmatch(path.name)
+        if match and match[2] and path.is_dir():
+            sessions[path] = match[1]
+        elif match and not match[2] and path.is_file():
+            locks[path] = match[1]
+    completed = [path for path in sessions if not path.name.endswith("-working")]
+    newest = max(completed, key=lambda path: (path.stat().st_mtime_ns, path.name), default=None)
+    for path in sessions:
+        if path != newest:
+            shutil.rmtree(path, ignore_errors=True)
+    for path, session in locks.items():
+        if session != sessions.get(newest):
+            path.unlink()
+    os.utime(unit, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+
 def stage_incremental(name, units, profile="debug", cutoff=0):
     root = target_root()
     entries = list(sticky_children(root / profile / "incremental"))
@@ -1003,6 +1024,7 @@ def stage_incremental(name, units, profile="debug", cutoff=0):
         for path in sorted(candidates, key=lambda path: path.stat().st_mtime_ns, reverse=True)[:count]:
             saved.mkdir(exist_ok=True)
             path.rename(saved / path.name)
+            prune_incremental_sessions(saved / path.name)
     return saved.is_dir()
 
 
