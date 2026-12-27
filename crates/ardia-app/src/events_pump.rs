@@ -42,6 +42,7 @@ pub struct EngineFeed {
     ready: Mutex<Option<Ready>>,
     control: Arc<Mutex<crate::control_ops::offscreen::ControlIdle>>,
     pub(crate) clock: crate::clock::Clock,
+    program_in_front: app_links::ProgramInFront,
 }
 
 impl EngineFeed {
@@ -77,6 +78,7 @@ impl EngineFeed {
             ready: Mutex::new(None),
             control: control.clone(),
             clock,
+            program_in_front: app_links::ProgramInFront::default(),
         });
         feed.subscription.set_stamp(crate::counted::stamp);
         feed.subscription.set_tap(move |event| match event {
