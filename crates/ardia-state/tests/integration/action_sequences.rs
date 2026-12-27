@@ -1740,7 +1740,8 @@ classify_actions! {
         OpenPeekAt
     }
     not_layout {
-        SetWindowFrame SetFullScreen ToggleSidebar SetSidebarPeeking SetLastTabKeepsWindow
+        SetWindowFrame SetFullScreen ToggleSidebar SetAutoHideTabs SetSidebarPeeking
+        SetLastTabKeepsWindow
         SetTabLayout RenameTab SetTileLetters SetTabLiveItem SetTabIcon SetMuted SetSiteMuted
         SetZoom SetEngine MarkPageMade RequestAgain SetPrompts ForgetPages ReturnToPinnedUrl
         ToggleReopenAtPinnedUrl SetSyncMark RememberFolderLooks ForgetFolderLooks
