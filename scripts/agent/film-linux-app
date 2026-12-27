@@ -51,7 +51,9 @@ BUILD = ("scripts/linux/build-gpui.sh", "app-lib", "--cpu", "x64", "--native", "
 BUILD_ENV = {"CARGO_INCREMENTAL": "0", "CARGO_PROFILE_CI_PACKAGE_OPT_LEVEL": "2"}
 AMBIENT = re.compile(r"RUSTFLAGS|RUSTC.*|FAST_CI|ARDIA(CORE)?_.*|GPUI_.*|MACOSX_DEPLOYMENT_TARGET|CARGO_(INCREMENTAL|ENCODED_RUSTFLAGS|BUILD_.*|PROFILE_.*|TARGET_.*_(RUSTFLAGS|LINKER))")
 TIME_TO_START = datetime.timedelta(hours=2)
+DEADLINE = pathlib.Path(__file__).resolve().parent / "deadline"
 SECONDS = {"gh": 30, "git": 300}
+LONGEST_STEP = 1800
 
 
 class Problem(Exception):
@@ -74,11 +76,11 @@ class App(typing.NamedTuple):
 
 
 def output(*command, cwd=None, env=None):
-    limit = SECONDS.get(command[0])
-    try:
-        ran = subprocess.run(list(map(str, command)), cwd=cwd or ROOT, env=env, stdout=subprocess.PIPE, text=True, timeout=limit)
-    except subprocess.TimeoutExpired:
-        raise Problem(f"{' '.join(map(str, command[:3]))} gave no answer in {limit} seconds")
+    limit = SECONDS.get(command[0], LONGEST_STEP)
+    limited = (DEADLINE, "--timeout", limit, "--", *command)
+    ran = subprocess.run(list(map(str, limited)), cwd=cwd or ROOT, env=env, stdout=subprocess.PIPE, text=True)
+    if ran.returncode == 124:
+        raise Problem(f"{' '.join(map(str, command[:3]))} was stopped after {limit} seconds")
     if ran.returncode:
         raise Problem(f"{' '.join(map(str, command[:3]))} failed with exit code {ran.returncode}")
     return ran.stdout.strip()

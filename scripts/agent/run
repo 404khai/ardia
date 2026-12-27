@@ -68,7 +68,8 @@
 #                    --test NAME or another target, since doctests can't be built on their own.
 #                    It goes to CI, or to --host, and can't take --local or --artifact:
 #                    scripts/agent/run --fail-on-revert crates/ardia-fs/src/lib.rs -- cargo test -p ardia-app --lib replaced
-#   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background.
+#   --timeout SECS   how long to wait for the CI or --host run (default 5400). Run this with run_in_background. CI itself
+#                    stops a command after 60 minutes; the default leaves it time to queue and to return its --artifact.
 # agent-check/<nonce> is public, so before anything is pushed there a run stops with 65 when a file named PRIVATE is
 # anywhere in the worktree (ignored or not) or in a folder above it up to the main checkout, or when a commit that isn't
 # on origin has a message line starting with "Private:". It names the file or commit, and no option skips this: use a

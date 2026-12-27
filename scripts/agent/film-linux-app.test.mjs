@@ -81,6 +81,7 @@ function lab(t) {
   mkdirSync(join(repo, "scripts/agent"), { recursive: true });
   mkdirSync(join(repo, "scripts/linux"));
   cpSync(script, join(repo, "scripts/agent/film-linux-app"));
+  cpSync(join(root, "scripts/agent/deadline"), join(repo, "scripts/agent/deadline"));
   const builder = `#!/bin/bash\nset -e\necho "$(cat source) $*" >> "${dir}/builds"\nenv | grep -E 'RUSTFLAGS|CARGO_PROFILE|CARGO_INCREMENTAL' | sort > "${dir}/env" || true\nmkdir -p "${dir}/target"\ncat source > "${dir}/target/built.so"\necho "${dir}/target/built.so"\n`;
   writeFileSync(join(repo, "scripts/linux/build-gpui.sh"), builder, { mode: 0o755 });
   const commit = (source) => {
@@ -333,4 +334,20 @@ test("the workflow keeps only a before build this run made, and a missing one do
   const download = (wanted) => bash(step("Download artifacts of other runs").run, { PATH: `${bin}:${process.env.PATH}`, AGENT_DOWNLOAD_LIST: wanted, GITHUB_REPOSITORY: "o/r", RUNNER_TEMP: dir }).status;
   assert.equal(download(`7/${nameOf(SHA)}`), 0);
   assert.notEqual(download("7/linux-ci-bins-x64"), 0);
+});
+
+test("a build that hangs is stopped with everything it started, says what was running and keeps nothing", (t) => {
+  const films = lab(t);
+  const pid = join(films.dir, "helper.pid");
+  writeFileSync(join(films.repo, "scripts/linux/build-gpui.sh"), `#!/bin/bash\nsleep 600 & echo $! > "${pid}"\nwait\n`, { mode: 0o755 });
+  const hung = python(`film.system = lambda: tuple(${JSON.stringify(UBUNTU)})\nfilm.LONGEST_STEP = 2\nsys.argv = ["film-linux-app", "after", "--out", ${JSON.stringify(films.out)}]\nsys.exit(film.main())`, {
+    file: join(films.repo, "scripts/agent/film-linux-app"),
+    env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: films.dir, AGENT_DOWNLOADS: join(films.dir, "downloads"), CARGO_TARGET_DIR: join(films.dir, "target") },
+  });
+  assert.equal(hung.status, 1, hung.stderr);
+  assert.match(hung.stderr, /still running after 2 s[^]*sleep 600/);
+  assert.match(hung.stderr, /film-linux-app: scripts\/linux\/build-gpui\.sh app-lib --cpu was stopped after 2 seconds/);
+  const state = spawnSync("ps", ["-o", "stat=", "-p", readFileSync(pid, "utf8").trim()], { encoding: "utf8" }).stdout.trim();
+  assert.ok(!state || state.startsWith("Z"), `its helper still runs: ${state}`);
+  assert.equal(existsSync(films.out), false);
 });
