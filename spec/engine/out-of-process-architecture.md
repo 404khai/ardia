@@ -222,7 +222,7 @@ drives that host. It repeats the epoch and sequence fence at the compositor, det
 advances, and stays empty for good once closed. A surface the host refuses leaves the one on screen in place.
 `every_four_step_sequence_shows_only_the_newest_surface_of_the_newest_generation` walks every four-step sequence of
 frames, epoch advances and closes against a reference model. A platform without a host answers with an error (#17722
-lists what is left).
+lists what is left). `crates/ardia-app/src/external_surface.rs` turns a fenced `SurfaceFrame` into GPUI's type.
 
 Two parts of this API are `unsafe`. A host vouches that `native_view` is a live view its platform can attach, in no other
 hierarchy, for as long as the host lives. A caller of `present` or `show` keeps the frame's file descriptor or handle open
