@@ -27,6 +27,12 @@ with these lines in film/run.sh:
   scripts/agent/film-macos-app after --out target/after
   scripts/agent/film-flow --scenario NAME --before target/before/Ardia.app --after target/after/Ardia.app --out target/film/film.mp4
 
+A fix in the Mac engine: start a build of its branch by hand (gh workflow run engine-ci.yml --ref BRANCH, about 8 minutes, kept
+for 3 days), then add --engine and the number of that run to find here and to after on the runner. find checks that the run is
+one of those and prints its engine as another --download. after checks the engine against its checksum and against the engine
+sources of the filmed checkout, and bundles it in the app. An engine that doesn't fit is refused. The before side keeps the engine
+its commit lists.
+
 Each writes DIR/Ardia.app, a debug build. A before build checks its commit out in the runner's checkout, where the restored Cargo
 cache fits, and then puts the film's commit back. An app whose own engine isn't in its commit's prebuilt-engines.tsv gets the
 newest one there, so both sides film the same engine. A before app is kept for 3 days under a name made of its full commit, which pins the
@@ -45,6 +51,8 @@ BUILD_ENV = {
     "CARGO_TARGET_AARCH64_APPLE_DARWIN_RUSTFLAGS": "-C link-arg=-Wl,-no_deduplicate",
 }
 BUNDLE = "Ardia.app"
+FRAMEWORK = "Chromium Framework.framework"
+ENGINE_OF_RUN = {}
 ENGINES = "packages/ardiacore/prebuilt-engines.tsv"
 BUILT_WITHOUT = {
     "WebKit's content rules": "Resources/ContentRules/rulesets.json",
@@ -88,9 +96,22 @@ def engine(tree):
     return {"ARDIACORE_ENGINE_TABLE": str(cache / "engine.tsv"), "ARDIA_ENGINE_CACHE": str(cache)}
 
 
+def unpack_engine(run, out):
+    archive, built = film.checked_engine(run, ".tar.xz", "macos")
+    opened = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-engine"
+    shutil.rmtree(opened, ignore_errors=True)
+    opened.mkdir(parents=True)
+    film.output("tar", "-xJf", archive, "-C", opened)
+    found = [path for path in opened.rglob(FRAMEWORK) if path.is_dir()]
+    if len(found) != 1:
+        raise film.Problem(f"{archive.name} holds {len(found)} frameworks, not one")
+    ENGINE_OF_RUN["ARDIACORE_FRAMEWORK"] = str(found[0])
+    return f"engine {built[:12]} of run {run}, framework SHA-256 {film.digest(found[0] / 'Chromium Framework')}"
+
+
 def build(tree, target, env):
     out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-build"
-    film.output(*BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, **engine(tree), "CARGO_TARGET_DIR": str(target)})
+    film.output(*BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, **(ENGINE_OF_RUN or engine(tree)), "CARGO_TARGET_DIR": str(target)})
     return out / BUNDLE
 
 
@@ -125,6 +146,9 @@ film.APP = film.App(
     keep=keep,
     place=place,
     missing=missing,
+    engine=unpack_engine,
+    engine_artifact="engine-dev-mac-arm64",
+    bundles_engine=True,
 )
 
 if __name__ == "__main__":

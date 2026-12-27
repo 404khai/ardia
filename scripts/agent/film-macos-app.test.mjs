@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -89,10 +90,11 @@ function lab(t) {
   const builder = `#!/bin/bash
 set -e
 echo "$(cat source) $*" >> "${dir}/builds"
+if [ -n "\${ARDIACORE_FRAMEWORK:-}" ]; then cp "$ARDIACORE_FRAMEWORK/Chromium Framework" "${dir}/framework"; ARDIACORE_ENGINE_TABLE=/dev/null ARDIA_ENGINE_CACHE="${dir}"; else rm -f "${dir}/framework"; fi
 cat "$ARDIACORE_ENGINE_TABLE" > "${dir}/engine"
 [ -e "$ARDIA_ENGINE_CACHE/downloaded" ] || cp "$ARDIACORE_ENGINE_TABLE" "$ARDIA_ENGINE_CACHE/downloaded"
 cat "$ARDIA_ENGINE_CACHE/downloaded" > "${dir}/bundled"
-env | grep -vE "ENGINE_(TABLE|CACHE)" | grep -E 'RUSTFLAGS|CARGO_(PROFILE|INCREMENTAL|TARGET_DIR)|^ARDIA' | sort > "${dir}/env" || true
+env | grep -vE "ENGINE_(TABLE|CACHE)|ARDIACORE_FRAMEWORK" | grep -E 'RUSTFLAGS|CARGO_(PROFILE|INCREMENTAL|TARGET_DIR)|^ARDIA' | sort > "${dir}/env" || true
 [ ! -e "${dir}/broken" ]
 while [ "$1" != --out ]; do shift; done
 rm -rf "$2/Ardia.app"
@@ -248,6 +250,64 @@ test("an app gets its commit's own engine, or the newest one its commit lists, n
   writeFileSync(table, `${readFileSync(table, "utf8")}${SHA}\tengine-listed\tsum-listed\n`);
   assert.deepEqual(engineFor(SHA), [`${SHA}\tengine-listed\tsum-listed\t${SHA}\n`, false]);
   assert.match(readFileSync(join(films.dir, "bundled"), "utf8"), /engine-listed/, "an engine listed since isn't taken from the older one's download");
+});
+
+test("the after app bundles the engine of a run only when it is whole and built from this checkout's engine sources", (t) => {
+  const films = lab(t);
+  const folder = join(films.dir, "downloads/9/engine-dev-mac-arm64");
+  const archive = join(folder, "ArdiaCore-abc.tar.xz");
+  const pack = (...parents) => {
+    const tree = mkdtempSync(join(films.dir, "tree-"));
+    for (const parent of parents) {
+      const framework = join(tree, parent, "Chromium Framework.framework");
+      mkdirSync(join(framework, "Versions/1"), { recursive: true });
+      writeFileSync(join(framework, "Versions/1/Chromium Framework"), "framework of run 9");
+      symlinkSync("1", join(framework, "Versions/Current"));
+      symlinkSync("Versions/Current/Chromium Framework", join(framework, "Chromium Framework"));
+    }
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder, { recursive: true });
+    execFileSync("tar", ["-cJf", archive, "-C", tree, "."]);
+    writeFileSync(`${archive}.sha256`, `${createHash("sha256").update(readFileSync(archive)).digest("hex")}  ArdiaCore-abc.tar.xz\n`);
+    for (const beside of ["symbols", "source"]) writeFileSync(join(folder, `ArdiaCore-abc-${beside}.tar.xz`), beside);
+    writeFileSync(join(folder, "engine-key"), `${OWN}\n`);
+  };
+  const after = (...engine) => films.run(["after", ...engine, "--out", films.out]);
+  const bundled = () => existsSync(join(films.dir, "framework")) && readFileSync(join(films.dir, "framework"), "utf8");
+  assert.match(after("--engine", "9").stderr, /pass --download 9\/engine-dev-mac-arm64/);
+  pack("engine");
+  for (const again of [1, 2]) {
+    const ran = after("--engine", "9");
+    assert.equal(ran.status, 0, ran.stderr);
+    assert.match(ran.stdout, new RegExp(`checked engine ${OWN.slice(0, 12)} of run 9, framework SHA-256 ${createHash("sha256").update("framework of run 9").digest("hex")}`), `film ${again}`);
+    assert.equal(bundled(), "framework of run 9");
+    assert.equal(films.app(), "head");
+  }
+  writeFileSync(join(films.dir, "read"), join(films.repo, "source"));
+  assert.match(after().stdout, /after: built and kept/);
+  assert.match(after().stdout, /after: reused/);
+  assert.equal(bundled(), false, "without --engine the app gets its commit's engine");
+  const fresh = after("--engine", "9");
+  assert.match(fresh.stderr, /isn't kept, because it holds the engine of run 9/);
+  assert.doesNotMatch(fresh.stdout, /reused|kept/);
+  assert.equal(bundled(), "framework of run 9", "a kept app with another engine isn't used");
+  const builds = films.built().length;
+  for (const [harm, why] of [
+    [() => writeFileSync(archive, "cut short"), /doesn't match its checksum/],
+    [() => writeFileSync(join(folder, "engine-key"), `${OLDER}\n`), /this checkout's engine sources make/],
+    [() => cpSync(archive, join(folder, "ArdiaCore-two.tar.xz")), /brought 2 engine archives/],
+    [() => rmSync(archive), /brought 0 engine archives/],
+    [() => pack("one", "two"), /holds 2 frameworks/],
+    [() => pack(), /holds 0 frameworks/],
+  ]) {
+    pack("engine");
+    harm();
+    const refused = after("--engine", "9");
+    assert.equal(refused.status, 1, String(why));
+    assert.match(refused.stderr, why);
+  }
+  assert.equal(films.built().length, builds, "a refused engine stops the film before anything compiles");
+  assert.equal(answer("print(json.dumps(film.APP.engine_artifact))"), "engine-dev-mac-arm64");
 });
 
 test("--help names the runner and system that before and after accept", () => {
