@@ -118,6 +118,14 @@ impl PlatformCapabilities {
         matches!(self.0, Platform::Mac | Platform::Windows)
     }
 
+    pub const fn answers_file_panels(self) -> bool {
+        self.0.is_mac()
+    }
+
+    pub const fn notifier_knows_app_activity(self) -> bool {
+        self.0.is_mac()
+    }
+
     pub const fn mac_key_codes(self) -> bool {
         self.0.is_mac()
     }
@@ -244,6 +252,8 @@ mod tests {
         assert!(mac.capabilities.copies_recovery_words());
         assert!(!mac.capabilities.offers_the_safe_choice_as_cancel());
         assert!(mac.capabilities.file_names_ignore_case());
+        assert!(mac.capabilities.answers_file_panels());
+        assert!(mac.capabilities.notifier_knows_app_activity());
         assert!(mac.capabilities.mac_key_codes());
         assert!(mac.capabilities.file_stamps_show_every_change());
         assert!(mac.capabilities.offers_middle_click_autoscroll());
@@ -276,6 +286,8 @@ mod tests {
         assert!(windows.capabilities.copies_recovery_words());
         assert!(!windows.capabilities.offers_the_safe_choice_as_cancel());
         assert!(windows.capabilities.file_names_ignore_case());
+        assert!(!windows.capabilities.answers_file_panels());
+        assert!(!windows.capabilities.notifier_knows_app_activity());
         assert!(!windows.capabilities.mac_key_codes());
         assert!(!windows.capabilities.file_stamps_show_every_change());
         assert!(!windows.capabilities.offers_middle_click_autoscroll());
@@ -309,6 +321,8 @@ mod tests {
         assert!(!linux.capabilities.copies_recovery_words());
         assert!(linux.capabilities.offers_the_safe_choice_as_cancel());
         assert!(!linux.capabilities.file_names_ignore_case());
+        assert!(!linux.capabilities.answers_file_panels());
+        assert!(!linux.capabilities.notifier_knows_app_activity());
         assert!(!linux.capabilities.mac_key_codes());
         assert!(linux.capabilities.file_stamps_show_every_change());
         assert!(!linux.capabilities.offers_middle_click_autoscroll());
