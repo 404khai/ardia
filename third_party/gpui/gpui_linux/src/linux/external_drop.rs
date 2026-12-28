@@ -31,6 +31,7 @@ impl DroppedPayload {
     }
 }
 
+#[cfg_attr(test, derive(Clone))]
 #[derive(Debug, Default)]
 pub(crate) struct DropReader {
     left: VecDeque<&'static str>,
@@ -43,11 +44,13 @@ pub(crate) struct DropReader {
 
 impl DropReader {
     pub(crate) fn new(offered: &[&str]) -> Self {
-        let first = |types: &[&'static str]| types.iter().copied().find(|t| offered.contains(t));
+        let of = |types: &'static [&'static str]| {
+            let known = types.iter().copied();
+            known.filter(|kind| offered.contains(kind))
+        };
         Self {
-            left: [first(&LINK_TYPES), first(&DROP_TEXT_TYPES)]
-                .into_iter()
-                .flatten()
+            left: of(&LINK_TYPES)
+                .chain(of(&DROP_TEXT_TYPES).take(1))
                 .collect(),
             ..Self::default()
         }
@@ -77,6 +80,8 @@ impl DropReader {
         self.decode(kind, bytes);
         if !self.paths.is_empty() {
             self.left.clear();
+        } else if !self.urls.is_empty() {
+            self.left.retain(|kind| !LINK_TYPES.contains(kind));
         }
     }
 
@@ -265,6 +270,24 @@ mod tests {
             };
             assert_eq!((items.urls.len(), items.links_left_out), (urls, left_out));
         }
+    }
+
+    #[test]
+    fn the_second_link_type_is_read_when_the_first_gives_no_link() {
+        let titled = moz("https://a.test/\nA page");
+        let too_big = vec![b'a'; ExternalItems::MAX_BYTES + 1];
+        for list in [b"# only a note\r\n", &b"no link\r\n"[..], b"", &too_big] {
+            let (asked, reader) = read(&[(URI_LIST, list), (MOZ_URL, &titled), (TEXT, b"A page")]);
+            assert_eq!(asked, [URI_LIST, MOZ_URL, TEXT]);
+            assert_eq!(
+                reader.payload(),
+                items(&["https://a.test/"], Some("A page"))
+            );
+        }
+        let file = moz("file:///tmp/a\na");
+        let (asked, reader) = read(&[(URI_LIST, b""), (MOZ_URL, &file), (TEXT, b"a")]);
+        assert_eq!(asked, [URI_LIST, MOZ_URL], "a file still ends the reading");
+        assert!(matches!(reader.payload(), Some(DroppedPayload::Paths(_))));
     }
 
     #[test]

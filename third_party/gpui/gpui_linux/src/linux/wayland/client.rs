@@ -4710,17 +4710,14 @@ impl Dispatch<wl_data_device::WlDataDevice, ()> for WaylandClientStatePtr {
                                         .is_uri_read_current(uri_read_generation)
                                 })
                             };
+                            let until = Instant::now() + PIPE_READ_TIMEOUT;
                             while still_here()
                                 && let Some(kind) = reader.start_next()
                             {
                                 let bytes = match receive_drop(&data_offer, kind, &connection) {
                                     Ok(fd) => {
                                         let read = async move {
-                                            read_fd_up_to(
-                                                fd,
-                                                gpui::ExternalItems::MAX_BYTES,
-                                                PIPE_READ_TIMEOUT,
-                                            )
+                                            read_fd_up_to(fd, gpui::ExternalItems::MAX_BYTES, until)
                                         };
                                         background.spawn(read).await
                                     }
