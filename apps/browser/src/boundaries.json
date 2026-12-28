@@ -530,7 +530,21 @@
     {
       "id": "page-script-listener:load",
       "source": "page",
-      "guard": "lifecycle; sends state that native checks"
+      "guard": "Lifecycle reports send state that native checks. On macOS only a trusted image load in the sampled top band can request a picture refresh. These refreshes are at least 250 ms apart.",
+      "checks": [
+        "crates/ardia-engine/tests/page_script.test.mjs#a late hero load or video readiness refreshes a stable picture once after paint",
+        "crates/ardia-engine/tests/page_script.test.mjs#rapid hero readiness events share a time limit and the final frame still refreshes"
+      ]
+    },
+    {
+      "id": "page-script-listener:loadeddata",
+      "source": "page",
+      "guard": "The Mac script registers this event from a list. Only trusted events reset the first playback marker. Only a video in the sampled top band can request a rate-limited picture refresh.",
+      "detected": false,
+      "checks": [
+        "crates/ardia-engine/src/page_script.js#pictureReady",
+        "crates/ardia-engine/tests/page_script.test.mjs#a late hero load or video readiness refreshes a stable picture once after paint"
+      ]
     },
     {
       "id": "page-script-listener:mousedown",
@@ -566,7 +580,10 @@
     {
       "id": "page-script-listener:playing",
       "source": "page",
-      "guard": "can only cancel a pending protected-video report, or forget one from another address; sends nothing"
+      "guard": "Cancels a pending protected-video report or forgets one from another address. On macOS the first trusted playback of a sampled top-band video also requests a rate-limited picture refresh and one frame callback.",
+      "checks": [
+        "crates/ardia-engine/tests/page_script.test.mjs#the first presented video frame replaces the poster even if loadeddata preceded sampling"
+      ]
     },
     {
       "id": "gpui-capture:block-lookup",
@@ -752,7 +769,7 @@
       "id": "page-script-listener-count:crates/ardia-engine/src/page_script.js",
       "source": "page",
       "guard": "The script the Mac app injects. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 81,
+      "count": 82,
       "checks": [
         "crates/ardia-engine/src/page_script.js"
       ]
