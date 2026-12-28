@@ -162,14 +162,21 @@ class Page {
     this.sessionId = sessionId;
   }
 
-  async eval(expression) {
-    const answer = await this.browser.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, this.sessionId);
+  async eval(expression, contextId) {
+    const answer = await this.browser.send("Runtime.evaluate", { expression, contextId, returnByValue: true, awaitPromise: true }, this.sessionId);
     if (answer.exceptionDetails) throw new Error(answer.exceptionDetails.exception?.description ?? answer.exceptionDetails.text);
     return answer.result.value;
   }
 
+  async ownWorld() {
+    const { frameTree } = await this.browser.send("Page.getFrameTree", {}, this.sessionId);
+    const { executionContextId } = await this.browser.send("Page.createIsolatedWorld", { frameId: frameTree.frame.id, worldName: "ardia-translate" }, this.sessionId);
+    return executionContextId;
+  }
+
   async call(op, ...args) {
-    const text = await this.eval(`(() => {\n${INSTALL}\nreturn JSON.stringify(window[Symbol.for("ardia.translator")].${op}(...${JSON.stringify(args)}));\n})()`);
+    this.world ??= await this.ownWorld();
+    const text = await this.eval(`(() => {\n${INSTALL}\nreturn JSON.stringify(window[Symbol.for("ardia.translator")].${op}(...${JSON.stringify(args)}));\n})()`, this.world);
     return JSON.parse(text);
   }
 
@@ -574,6 +581,30 @@ pageTest(
   },
   '<nav><a href="#">Noticias</a><a href="#">Última <b>hora</b></a> <a href="#">Mi cuenta</a></nav><nav>Vuelve a <a href="#">la página de inicio</a> para continuar.</nav>',
 );
+
+const USED_NAMES = [...new Set([...INSTALL.matchAll(/[."](\w+)/g)].map(([, name]) => name))];
+const controls = (names) => names.map((name) => `<input type="hidden" name="${name}">`).join("");
+const MENU = `<ul>${"<li>Weather and travel news</li>".repeat(60)}</ul>`;
+const formPage = (names) => `<!doctype html><html lang="es"><body>${MENU}<form role="main">${controls(names)}
+Texto suelto del formulario.<br>Segunda línea.<p id="inside">${"Una frase del formulario. ".repeat(40)}</p></form></body></html>`;
+
+for (const names of [["checkVisibility"], ["closest"], ["matches"], ["getBoundingClientRect"], ["nodeType"], USED_NAMES]) {
+  const which = names.length > 1 ? "every name the script uses" : names[0];
+  pageTest(`a form with a field named like ${which} is sampled and translated like any other (#18986)`, async (page) => {
+    const { parts } = await page.call("sample");
+    assert.ok(parts.length > 1);
+    for (const part of parts) assert.doesNotMatch(part, /Weather/, "the form is the page's main part");
+    assert.equal(await page.call("start", TOKEN), true);
+    const passages = await page.drain(true, 100000);
+    passages.push(...(await page.drain(false, 100000)));
+    assert.ok(at(passages, "Texto suelto del formulario.") >= 0);
+    assert.ok(at(passages, "Una frase del formulario.") >= 0);
+    await page.eval(`document.body.insertAdjacentHTML("afterbegin", ${JSON.stringify(`<form>${controls(names)}Texto añadido más tarde.</form>`)}); true`);
+    await page.frames();
+    assert.ok(at(await page.drain(), "Texto añadido más tarde.") >= 0);
+    assert.match(await page.eval(`document.getElementById("inside").textContent`), /^EN:/);
+  }, formPage(names));
+}
 
 const WRITING_HELPER = `
 const { mkdirSync, writeFileSync, writeSync } = require("node:fs");
