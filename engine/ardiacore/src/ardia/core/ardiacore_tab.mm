@@ -514,6 +514,14 @@ static BOOL OnlySoftDiscardKeeps(NSArray<NSNumber*>* kept) {
          _contents->NeedToFireBeforeUnload();
 }
 
+- (void)endSilentPageForDocument:(int)document {
+  if (_contents) {
+    if (auto* bridge = ardiacore::TabBridge::FromWebContents(_contents)) {
+      bridge->EndSilentPage(document);
+    }
+  }
+}
+
 - (void)askBeforeLeaving:(void (^)(BOOL leave))answer {
   if (!self.asksBeforeLeaving) {
     answer(YES);
