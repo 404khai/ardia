@@ -2116,6 +2116,22 @@
       ]
     },
     {
+      "id": "other-app-drag:linux",
+      "source": "other-app",
+      "guard": "Files, links and text dragged from another program on X11 and Wayland: DropReader asks only for the types it knows (text/uri-list or text/x-moz-url, then one kind of plain text), one at a time, and keeps file URLs that name a path here, addresses that parse as a URL and valid UTF-8 text. A value over ExternalItems::MAX_BYTES (4 MiB) is left out whole: X11 never asks the server for more, and Wayland stops reading the pipe there or after PIPE_READ_TIMEOUT. Data that an X11 program sends in pieces (INCR) is left out at any size, and its marker is never deleted, because that tells the program to start sending; links and text have a property each, so an abandoned sender can't write into the next request. Text that is only file URLs counts as files. On X11 a reply counts only for the window, type and time that were asked for, and only from the property that was named for it. A drag that left or was replaced never drops",
+      "checks": [
+        "third_party/gpui/gpui_linux/src/linux/external_drop.rs#pub(crate) fn received",
+        "third_party/gpui/gpui_linux/src/linux/external_drop.rs#a_value_that_is_too_big_is_left_out_and_the_link_beside_it_stays",
+        "third_party/gpui/gpui_linux/src/linux/external_drop.rs#a_drag_with_nothing_to_drop_is_refused",
+        "third_party/gpui/gpui_linux/src/linux/x11/drop_target.rs#a_reply_counts_only_for_its_own_window_type_and_time",
+        "third_party/gpui/gpui_linux/src/linux/x11/drop_target.rs#every_order_of_a_drag_submits_a_drop_once_and_never_one_that_ended",
+        "third_party/gpui/gpui_linux/src/linux/x11/client.rs#fn xdnd_take_data",
+        "third_party/gpui/gpui_linux/src/linux/wayland/client.rs#every_order_of_a_wayland_drag_submits_a_drop_once_and_never_one_that_left",
+        "third_party/gpui/gpui_linux/src/linux/platform.rs#a_bounded_read_stops_at_its_limit_and_when_a_writer_dribbles"
+      ],
+      "detected": false
+    },
+    {
       "id": "rust-external-drop:ardia-ui/src/window/file_drop.rs",
       "source": "other-app",
       "guard": "Files dropped on window chrome no closer target claims (root_drop, set on the browser window's root), or on a page owned by a regular profile: sort_dropped_files runs off the UI thread and sends a drop to the installer only when crx_paths finds every dropped path an absolute path to a regular .crx file (a mixed, missing, folder or socket drop installs nothing), never in a private window (FileDrop::message); any other drop opens only regular files, never folders or app bundles, as hostless file:// URLs (see rust-external-drop:ardia-ui/src/window/page_overlays.rs) in new tabs, the first in front; on a worker thread stage_dropped_crx opens each file once, checks that descriptor is a regular file of at most 1 GiB and copies from it into a new folder made relative to the DroppedExtensions folder's descriptor, which must be ours, 0700 and not a link; leftovers are reclaimed at launch, and only that staged copy reaches the engine's CrxInstaller, which always shows its install prompt",
