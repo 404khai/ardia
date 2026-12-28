@@ -90,6 +90,8 @@ pub fn pressable(role: Role) -> bool {
         role,
         Role::Button
             | Role::MenuItem
+            | Role::MenuItemCheckBox
+            | Role::MenuItemRadio
             | Role::Switch
             | Role::CheckBox
             | Role::RadioButton
