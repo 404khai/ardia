@@ -126,7 +126,9 @@ The bullets below that name the React Native app describe what it did, for an up
   `--enable-features=MemoryMeasurementInFreezingPolicy` override. They turn `DevToolsAcceptDebuggingConnections`
   (`kApprovalDebugging`, #11702) off the same way, as the Mac does; Linux turns it off even when a launcher asks for
   it. The remote debugging switch in chrome://inspect would replace the process's one DevTools handler, the `ardia`
-  command's control server.
+  command's control server. The same two functions turn off Chromium's hang watcher (`EnableHangWatcher`,
+  `EnableHangWatcherOnGpuProcess`, unless `--enable-features` names them) and its stack sampler
+  (`--disable-stack-profiler`) through `ac_desktop_launch_policy.h`, which Linux shares (#11701).
 - Features the engine turns on at launch, in both the GPUI host's `AddLaunchSwitches` and the WebUI shell's
   `BeforeWebUIChromeMain`: `WebContentsDiscard` (GPUI host only) and V8's concurrent Sparkplug with high-priority
   Sparkplug, Maglev and marking threads (`launch_features.h` `kV8HighPriorityThreads`, #9679), the same four the Mac
