@@ -2,27 +2,39 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { app, read, root, withoutComments } from "../lib/gpui-source.mjs";
+import { app, files, read, root, withoutComments } from "../lib/gpui-source.mjs";
 
 const lab = `${app}/race_lab`;
+const tests = "crates/ardia-app/tests";
 const giveUp = String.raw`(?:super::)*GIVE_UP\b`;
 const sameOpen = String.raw`(?:(?!\.open\()[^;])*`;
+const polledFifos = [
+  new RegExp(String.raw`\.write\(true\)${sameOpen}\bO_NONBLOCK\b|\bO_NONBLOCK\b${sameOpen}\.write\(true\)`, "g"),
+  /\bCommand::new\(\s*"mkfifo"/g,
+];
 const shortWaits = [
   new RegExp(String.raw`\bInstant::now\(\)\s*\+(?!\s*(?:${giveUp}|within\b))`, "g"),
   new RegExp(String.raw`\brecv_timeout\((?!\s*${giveUp})`, "g"),
   new RegExp(String.raw`(?<!\bfn )\bwait_for\(\s*&?\w+,(?!\s*${giveUp})(?![^|;]*\|_\| false\))`, "g"),
-  new RegExp(String.raw`\.write\(true\)${sameOpen}\bO_NONBLOCK\b|\bO_NONBLOCK\b${sameOpen}\.write\(true\)`, "g"),
-  /\bCommand::new\(\s*"mkfifo"/g,
+  ...polledFifos,
 ];
-const offenders = (source) => {
+const offenders = (source, patterns = shortWaits) => {
   const code = withoutComments(source);
-  return shortWaits.flatMap((pattern) => [...code.matchAll(pattern)].map((found) => code.slice(0, found.index).split("\n").length)).sort((a, b) => a - b);
+  return patterns.flatMap((pattern) => [...code.matchAll(pattern)].map((found) => code.slice(0, found.index).split("\n").length)).sort((a, b) => a - b);
 };
 
 test("a race lab wait only gives up when the test is stuck, never because the machine is busy (#10507)", () => {
   const found = readdirSync(join(root, lab)).filter((name) => name.endsWith(".rs"))
     .flatMap((name) => offenders(read(`${lab}/${name}`)).map((line) => `${lab}/${name}:${line}`));
   assert.deepEqual(found, [], "wait with lab.settle_until, lab.settles or GIVE_UP, and hold a read with a FIFO whose write end is opened by a blocking open");
+});
+
+test("a held read in the integration tests lasts until its test lets go of it (#18550)", () => {
+  const sources = files(tests, (path) => path.endsWith(".rs"));
+  const syncStarts = sources.filter((path) => /\/integration\/(?:sync_init\w*|held_file)\.rs$/.test(path));
+  assert.ok(syncStarts.length >= 3, "the sync cold start tests moved: point this check at them");
+  const found = sources.flatMap((path) => offenders(read(path), syncStarts.includes(path) ? shortWaits : polledFifos).map((line) => `${path}:${line}`));
+  assert.deepEqual(found, [], "hold a read with HeldFile and let_go(), and wait with pump_until or up to GIVE_UP");
 });
 
 test("a sync cold start lab quits out of time at once instead of waiting out the real quit limit (#10507)", () => {
