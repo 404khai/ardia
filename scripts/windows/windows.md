@@ -139,6 +139,10 @@ The bullets below that name the React Native app describe what it did, for an up
   CPU (all nine on x64, eight on ARM64, which has no `vcruntime140_1`). A forwarder whose target the redist lacks is left
   out when nothing loads it, and fails the assembly when something does. Without this the app fails with "Class not registered" on a machine without the VC++ redist, and GitHub's
   runners have it, so only `dependency-check.ps1` below catches it in CI (#2036).
+- `ArdiaApp.dll` and every program beside it must start without the Windows parts that older, N and slimmed-down Windows
+  lack, such as `cldapi.dll` and `icuuc.dll` (`$script:OptionalWindowsParts` in `pe-imports.ps1`). One such import stops
+  the whole library with Windows error 126 (#18666). Look the function up where it is used (`windows_cloud.rs`) or
+  delay-load the DLL, and do without it when it is missing. `dependency-check.ps1` fails on a start requirement.
 
 - `//ardia/win` (`scripts/windows/engine/src/ardia/win`, copied into the tree by `series_win.py`) is the engine's side.
   It starts Chromium with no window of its own, turns the launch variables into switches as the Mac's launcher does
