@@ -523,10 +523,8 @@ pub fn description(view: &SettingsWindowView, row: &Row) -> Option<SharedString>
             return crate::settings::extras::password_manager_description(view, &profile)
                 .map(SharedString::from);
         }
-        "profiles.offerToSavePasswords" => {
-            let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
-            crate::settings::extras::handed_over(view, &profile)
-                .or_else(|| crate::settings::extras::passwords_kept_off_note(view, &profile))
+        "profiles.offerToSavePasswords" | "profiles.addresses" | "profiles.cards" => {
+            return crate::settings::extras::autofill_note(view, row.id);
         }
         "tabs.newTabPosition"
             if ardia_state::strip_mode::new_tabs_beside_by_genius(
@@ -723,7 +721,9 @@ fn row_shell(
     let id = SharedString::from(format!("setting:{}", row.id));
     let description = description(view, row);
     let detail = description.is_some() || below.is_some();
+    let wraps = row.id == "tabs.autoHideTabs";
     let body = FormRow::new(id, &p)
+        .when(wraps, FormRow::wrapping)
         .title(title_of(view, row))
         .reveal(view.flash_glow(row.id))
         .when_some(link, |this, msg| this.on_click(view.emit.click(msg)))
@@ -740,7 +740,12 @@ fn row_shell(
                     .children(below),
             )
         })
-        .children(control.map(|control| div().flex_none().child(control)));
+        .children(control.map(|control| {
+            div()
+                .flex_none()
+                .when(wraps, |this| this.max_w_full())
+                .child(control)
+        }));
     div()
         .debug_selector(move || format!("setting:{}", row.id))
         .child(body)
@@ -2283,27 +2288,6 @@ pub(crate) fn auto_hide_conflicts(view: &SettingsWindowView) -> Option<String> {
             conflict_names(&entry.conflicts)
         )
     })
-}
-
-fn auto_hide_tabs_control(view: &SettingsWindowView, key: &'static str) -> AnyElement {
-    div()
-        .flex()
-        .items_center()
-        .gap(px(space::L))
-        .children(
-            hide_tabs_entry(view)
-                .map(|entry| shortcut_key_fields(view, entry, "tabs-shortcut"))
-                .unwrap_or_default(),
-        )
-        .child(toggle_in(
-            view,
-            key,
-            shown_auto_hide_tabs(&view.state),
-            false,
-            Some(crate::press_telemetry::dead_click::SETTINGS_TOGGLE),
-            |hides| Msg::Store(Action::SetAutoHideTabs { hides }),
-        ))
-        .into_any_element()
 }
 
 fn clear_button(

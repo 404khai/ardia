@@ -159,6 +159,8 @@ mod settings_destinations;
 mod settings_engines;
 mod settings_extensions;
 mod settings_extras;
+mod settings_mac_words;
+mod settings_menus_and_fields;
 mod settings_names;
 mod settings_platform_search;
 mod settings_profiles;
