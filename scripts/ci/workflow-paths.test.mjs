@@ -2065,7 +2065,7 @@ test("Mac release checkouts omit unrelated media and skip release videos before 
     ...cargoWorkspaces(tracked()).find(({ manifest }) => manifest === "Cargo.toml").members.flatMap((dir) => [
       dir + "/Cargo.toml", ...explicitCargoTargets(dir, paths).map(({ entry }) => entry),
     ]),
-    ".github/release/mac-setup.sh", ".github/actions/rust-env/toolchain.sh",
+    ".github/release/mac-setup.sh", ".github/release/macos-cargo-copy.sh", ".github/actions/rust-env/toolchain.sh",
     "scripts/build-gpui-macos.sh", "scripts/lib/releases.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh",
     "scripts/lib/engine-symbols-published.sh", "scripts/engine/ci/release-eligible.sh",
     "scripts/ci/rustup.sh", "scripts/ci/xcode-cache-build.sh", "scripts/ci/metal-inputs.py",
@@ -2131,10 +2131,10 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     const rust = steps.findIndex((s) => s.run?.includes("start_rustup"));
     assert.ok(index("cargo-inputs") >= 0 && index("cargo-inputs") < start && start < index("rustup-cache"));
     assert.ok(index("rustup-cache") < rust && rust < index("gpui-cache"));
-    assert.ok(start < index("gpui-cache") && index("gpui-cache") + 1 === index("metal") && index("metal") < setup);
+    assert.ok(start < index("gpui-cache") && index("gpui-cache") + 1 === index("gpui-cache-copy") && index("gpui-cache-copy") + 1 === index("metal") && index("metal") < setup);
     assert.equal(steps.filter((s) => s.run?.includes("metal-toolchain.sh")).length, 1);
     const metal = steps[index("metal")];
-    assert.equal(metal.env.MATCHED, "${{ steps.gpui-cache.outputs.cache-matched-key }}");
+    assert.equal(metal.env.MATCHED, "${{ steps.gpui-cache.outputs.cache-matched-key || steps.gpui-cache-copy.outputs.restored }}");
     assert.equal(metal.env.XCODE, "${{ steps.xcode.outputs.build }}");
     assert.match(metal.run, /-n "\$MATCHED" && -x scripts\/ci\/metal-fallback\/xcrun/);
     assert.match(metal.run, /start_bg metal scripts\/ci\/metal-toolchain.sh/);
@@ -2180,11 +2180,12 @@ test("Mac release builds overlap engine and Metal setup and join both before arc
     assert.match(prepare.run, /rm -rf "\$GPUI_TARGET_DIR\/gpui-ubo\/ubo"/);
     assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -maxdepth 6 -type d \\\( -name deps -o -name \.fingerprint -o -name 'gpui-\*' \\\) -prune/);
     assert.match(prepare.run, /find "\$GPUI_TARGET_DIR" -type d \\\( -name \.fingerprint -o -name 'gpui-\*' \\\) -prune -o -type f \\\( -name '\*\.d' -o -name '\*\.rcgu\.o' \\\) -exec rm -f \{\} \+/);
-    assert.equal(prepare.if, steps[index("save-gpui-cache")].if);
+    assert.equal(prepare.if, steps[index("save-gpui-cache")].if.replace("steps.gpui-cache.outputs.cache-hit != 'true'", "(steps.gpui-cache.outputs.cache-hit != 'true' || steps.cargo-copy-fresh.outputs.upload == 'true')"));
+    assert.ok(verify < index("cargo-copy-fresh") && index("cargo-copy-fresh") + 1 === index("prepare-cache"));
     assert.match(steps[index("enable-fast-zstd")].run, /exec zstd -T0 -1 "\$@"/);
     assert.equal(steps[index("restore-default-zstd")].if, "always()");
     assert.match(steps[index("restore-default-zstd")].run, /rm -f "\$RUNNER_TEMP\/gpui-release-zstd\/zstdmt"/);
-    assert.match(prepare.if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true'/);
+    assert.match(steps[index("save-gpui-cache")].if, /success\(\).*steps.gpui-cache.outputs.cache-hit != 'true' \}\}$/);
     assert.equal(prepare.env.XCODE, metal.env.XCODE);
     for (const [step, command] of [[metal, "cached"], [prepare, "record"]]) {
       assert.ok(step.run.includes('metal-inputs.py ' + command + ' "$GPUI_TARGET_DIR/gpui-metal-inputs.sha256" --root "$GPUI_TREE" --profile "$METAL_PROFILE"'));
