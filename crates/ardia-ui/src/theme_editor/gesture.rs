@@ -485,6 +485,8 @@ pub(super) fn adjustable(
     let value = part.value(&editor.theme.look);
     let unlinked = gesture.independent;
     let read = Rc::new(gesture.edit_base(editor));
+    let saved = Rc::new(editor.read_theme());
+    let dragged = gesture.clone();
     let host = editor.host.clone();
     let change = editor.on_change.clone();
     let select = editor.on_select.clone();
@@ -493,6 +495,10 @@ pub(super) fn adjustable(
     let edit = move |next: &dyn Fn(&ProfileTheme) -> Option<ProfileTheme>,
                      window: &mut Window,
                      cx: &mut App| {
+        let shown = dragged.draft(cx).cloned().unwrap_or_else(|| saved());
+        if next(&shown).is_none() {
+            return;
+        }
         let before = read(window, cx);
         let Some(next) = next(&before) else {
             return;
@@ -518,7 +524,17 @@ pub(super) fn adjustable(
                 cx,
             );
         };
-    let (inc, dec) = (step.clone(), step.clone());
+    let nudge = |key: &'static str| {
+        let edit = set.clone();
+        move |window: &mut Window, cx: &mut App| {
+            edit(
+                &|before| stepped(before, part, key, false, unlinked).filter(|next| next != before),
+                window,
+                cx,
+            );
+        }
+    };
+    let (inc, dec) = (nudge("right"), nudge("left"));
     let ring = editor.p.form_accent;
     control
         .focusable()
@@ -567,10 +583,6 @@ pub(super) fn adjustable(
                 step(key, mods.shift, mods.alt, window, cx);
             }
         })
-        .on_a11y_action(AccessibleAction::Increment, move |_, w, c| {
-            inc("right", false, false, w, c)
-        })
-        .on_a11y_action(AccessibleAction::Decrement, move |_, w, c| {
-            dec("left", false, false, w, c)
-        })
+        .on_a11y_action(AccessibleAction::Increment, move |_, w, c| inc(w, c))
+        .on_a11y_action(AccessibleAction::Decrement, move |_, w, c| dec(w, c))
 }
