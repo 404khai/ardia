@@ -94,6 +94,7 @@ MACOS_APP_CASES = (
     "native_windows",
     "password_popover",
     "quit_question_attached",
+    "translation_errors",
     "webkit_exit_teardown",
     "webkit_native",
     "webkit_tab_stores",
