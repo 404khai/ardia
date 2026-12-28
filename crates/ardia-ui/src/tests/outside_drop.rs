@@ -204,7 +204,7 @@ fn words_let_go_over_the_bookmarks_bar_leave_no_mark(cx: &mut TestAppContext) {
 fn the_gap_between_the_tabs_closes_when_an_outside_drag_ends(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let ends: [fn(Point<Pixels>) -> FileDropEvent; 2] = [words_let_go, |_| FileDropEvent::Exited];
-    for end in ends {
+    for (end, still_frames) in ends.into_iter().flat_map(|end| [(end, 0), (end, 1)]) {
         let browser = with_a_bookmark(cx);
         let first = browser.active();
         browser.new_tab(cx, "https://second.test/");
@@ -233,6 +233,10 @@ fn the_gap_between_the_tabs_closes_when_an_outside_drag_ends(cx: &mut TestAppCon
         }
         assert_ne!(browser.drawn(cx, "new-tab-row"), rest, "a gap opens");
         send(cx, end(position));
+        for _ in 0..still_frames {
+            browser.next_frame(cx);
+            cx.run_until_parked();
+        }
         for _ in 0..40 {
             frame(cx);
         }
