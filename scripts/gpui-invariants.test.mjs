@@ -1095,7 +1095,9 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   const [queued, surfaces] = frame.split("TransactionFrame::Chrome(images) => images,");
   assert.match(queued, /TransactionFrame::Queued\(drawable, composited\) => \{\s*self\.restore_queues\(\);\s*drawable\.present\(\);/, "the queue comes back together with its next frame (#16851)");
   assert.doesNotMatch(surfaces, /restore_queues/, "steady frames must not re-expose a pre-motion drawable");
-  assert.match(surfaces, /image\.texture\.iosurface\(\)[\s\S]*?layer\.setContents\(Some\([\s\S]*?current\.push\(frame\)/);
+  assert.match(surfaces, /image\.texture\.iosurface\(\)[\s\S]*?frame\.set_contents\(Some\([\s\S]*?current\.push\(frame\)/);
+  assert.match(body(metal, "set_contents"), /with_disabled_actions\(\|\| unsafe \{ self\.image\.layer\.setContents\(contents\) \}\)/);
+  assert.equal(maskLiterals(production(read(metal))).match(/\bsetContents\b/g)?.length, 1, "all Metal contents swaps must disable implicit animation, including queue restoration (#18641)");
   assert.doesNotMatch(surfaces, /\.(?:present|presentDrawable)\(/, "chrome must bypass the image queue during native motion");
   for (const name of ["ChromeImage", "ChromeSurface"]) {
     const fields = block(production(read(metal)), new RegExp("\\bstruct " + name + " \\{([^}]+)\\}"), name);
