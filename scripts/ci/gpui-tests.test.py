@@ -2234,7 +2234,7 @@ class RunnerTest(unittest.TestCase):
     def test_linux_starts_expensive_ui_sweeps_on_separate_shards_before_ordinary_batches(self):
         heavy = {
             "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms": 160,
-            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar": 630,
+            "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_outer_folds_with_the_active_tab_inside_in_the_sidebar": 210,
             "tests::top_apps_boundary::a_row_swept_across_six_top_apps_and_collapsed_pinned_folders_never_flips_back": 370,
             "tests::top_apps_boundary::a_row_swept_across_nine_top_apps_and_collapsed_pinned_folders_never_flips_back": 370,
             "tests::nested_fold::nested_folds_of_400_tabs_with_the_active_tab_outside_stay_inside_the_frame_budget": 30,
@@ -2262,12 +2262,15 @@ class RunnerTest(unittest.TestCase):
             for layout in ("three", "six", "nine", "balanced")
         ]
         titlebar = "tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms"
-        folds = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar"
+        folds = [
+            f"tests::config_matrix::the_fast_matrix_matches_its_baseline_for_{part}_in_the_sidebar"
+            for part in ("outer_folds_with_the_active_tab_inside", "outer_folds_with_the_active_tab_outside", "inner_folds")
+        ]
         keys = "tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar"
         displays = "tests::top_apps_scale::top_apps_keep_their_columns_on_1x_and_3x_displays"
         placement = "groups_placement_io_scale::scale_benchmarks_groups_placement_cycle_pin_unload_and_bookmarks"
         ui = [
-            *sweeps, titlebar, folds, displays,
+            *sweeps, titlebar, *folds, displays,
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_above",
             "tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_settles_from_below",
             "tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale",
@@ -2302,7 +2305,7 @@ class RunnerTest(unittest.TestCase):
         self.assertCountEqual((j.identity(n) for shard in shards for j in shard for n in j.names), expected)
         weights = [sum(j.weight for j in shard) for shard in shards]
         self.assertLessEqual(max(weights) - min(weights), 4)
-        leaders = {*sweeps, folds, keys}
+        leaders = {*sweeps, keys}
         for count in (8, 12):
             partitions = [gpui.shard_libtest_jobs(jobs, i, count) for i in range(1, count + 1)]
             self.assertCountEqual((j.identity(n) for shard in partitions for j in shard for n in j.names), expected)
@@ -2311,7 +2314,7 @@ class RunnerTest(unittest.TestCase):
             if count == 12:
                 slow = leaders | {displays, gpui.CONTROL_WRITE_ORDERINGS}
                 self.assertEqual(sum(any(j.names[0] in slow for j in shard) for shard in partitions), len(slow))
-        self.assertEqual(gpui.libtest_test_weight(folds), 630)
+        self.assertEqual([gpui.libtest_test_weight(name) for name in folds], [210] * 3)
         self.assertEqual(gpui.libtest_test_weight(keys), 380)
         self.assertEqual(gpui.libtest_test_weight("store::harness::scenarios::the_store_keeps_every_invariant_at_every_crash_point_and_failed_write"), 40)
         outliers = set(ui + state)

@@ -247,7 +247,6 @@ LIBTEST_WAITING_TESTS = (
 )
 LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 630),
-    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_folds_in_the_sidebar", 630),
     ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it", 470),
     ("tests::closed_tab_page_focus::no_control_on_an_internal_page_", 410),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 380),
@@ -268,6 +267,8 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::motion_check::folds_keep_drawing_when_only_their_own_frame_requests_drive_them", 250),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_reveal_in_the_sidebar", 240),
     ("tests::top_apps_boundary::a_row_held_at_the_edge_of_six_top_apps_", 210),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_outer_folds_with_the_active_tab_", 210),
+    ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_inner_folds_in_the_sidebar", 210),
     ("tests::config_matrix::a_motion_case_never_runs_", 200),
     ("fast::tests::layers_oracle::accessibility_trees_built_through_scroll_layers_", 200),
     (CONTROL_WRITE_ORDERINGS, 190),
