@@ -1610,6 +1610,10 @@ static constexpr int64_t kEarlyRevealUnclaimedAfterMs = 500;
 + (BOOL)gpui_v1_cancelIfPending:(NSView *)container token:(NSObject *)token;
 @end
 
+@protocol ABPageFit
++ (void)gpui_v1_fitPage:(NSView *)page;
+@end
+
 @interface ABPendingReveal : NSObject
 @property(nonatomic, weak) NSView *container;
 @property(nonatomic, strong) NSObject *token;
@@ -1638,6 +1642,12 @@ static Class<ABPendingNativeViewContainers> PendingContainers() {
       ![container respondsToSelector:@selector(gpui_v1_cancelIfPending:token:)])
     return nil;
   return (Class<ABPendingNativeViewContainers>)container;
+}
+
+static void FitNewPageView(ArdiaCoreTab *tab) {
+  Class container = GpuiContainerClass();
+  NSView *page = tab.view;
+  if (page && [container respondsToSelector:@selector(gpui_v1_fitPage:)]) [(Class<ABPageFit>)container gpui_v1_fitPage:page];
 }
 
 static NSMapTable<ArdiaCoreTab *, ABPendingReveal *> *PendingReveals() {
@@ -1926,6 +1936,7 @@ static void EmitTitle(ArdiaCoreTab *tab, NSString *event) {
 }
 
 - (void)tabDidCommitDocument:(ArdiaCoreTab *)tab {
+  FitNewPageView(tab);
   ACPageDocumentCommitted(tab);
   ACCaptureTabMoved(TabIdent(tab));
   DropUnclaimedExternalAsks(tab);
@@ -4957,6 +4968,7 @@ extern "C" uint64_t ardia_bridge_hosted_window_count(void) {
 
 @interface ABTestPopupTab : NSObject
 @property(nonatomic, weak) id delegate;
+@property(nonatomic, readonly) NSView *view;
 @property(nonatomic) BOOL loading;
 @end
 
