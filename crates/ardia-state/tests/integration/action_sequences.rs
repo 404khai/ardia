@@ -22,6 +22,8 @@ use proptest::test_runner::TestRunner;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+mod engine_groups;
+
 #[derive(Clone, Debug)]
 enum Op {
     OpenWindow(u8, bool),
