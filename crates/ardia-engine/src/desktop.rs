@@ -3775,6 +3775,34 @@ mod tests {
         }
     }
 
+    struct RefusesPopups;
+
+    impl HostPolicy for RefusesPopups {
+        fn takes_extension_popup(&self, _: Option<EngineTabId>, _: &Value) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn an_extension_popup_opens_only_for_a_known_tab_of_an_app_that_listens_and_takes_it() {
+        let (engine, _host, window, profile) = desktop();
+        let key = key_of(&engine, open(&engine, window, profile, true));
+        let ask = |tab: &str| {
+            engine.shared.answer(&json!({
+                "question": "extensionActionPopup",
+                "tab": tab,
+                "payload": { "extensionId": "alpha" },
+            }))
+        };
+        assert_eq!(ask(&key), Some(json!(false)), "nobody listens");
+        let _listener = engine.subscribe();
+        assert_eq!(ask(&key), Some(json!(true)));
+        assert_eq!(ask("not a tab"), None);
+        assert_eq!(ask(""), None);
+        engine.set_policy(Arc::new(RefusesPopups));
+        assert_eq!(ask(&key), Some(json!(false)), "the app refuses");
+    }
+
     #[test]
     fn the_engine_hears_whether_the_app_still_holds_a_quit_even_while_the_app_is_busy() {
         struct Holds(bool);
