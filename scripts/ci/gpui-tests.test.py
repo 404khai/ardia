@@ -20,7 +20,7 @@ import threading
 import time
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import scratch_git  # noqa: E402, F401
@@ -4305,6 +4305,136 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(looked.called, (platform, ci) == ("darwin", "true"))
             self.assertIn(text, output)
             self.assertEqual("blamed after" in output, looked.called and (text, code) == (gpui.GPU_HANG, 1))
+
+    def program_with_symbols(self, symbols):
+        names, table = bytearray(4), bytearray()
+        for name, address in symbols:
+            encoded = name.encode()
+            if len(encoded) > 8:
+                encoded, long = bytes(4) + len(names).to_bytes(4, "little"), encoded
+                names += long + b"\0"
+            table += encoded.ljust(8, b"\0") + address.to_bytes(4, "little") + (1).to_bytes(2, "little") + bytes([0, 0, 2, 1]) + b"\xff" * 18
+        header = b"PE\0\0" + bytes(2) + (1).to_bytes(2, "little") + bytes(4) + (152).to_bytes(4, "little")
+        header += (2 * len(symbols)).to_bytes(4, "little") + bytes(4)
+        section = b".text".ljust(12, b"\0") + (0x1000).to_bytes(4, "little") + bytes(24)
+        image = (bytes(0x3C) + (0x40).to_bytes(4, "little") + header).ljust(88, b"\0") + section
+        exe = self.scratch / "a-program.exe"
+        exe.write_bytes(image.ljust(152, b"\0") + bytes(table) + bytes(names))
+        return exe
+
+    CRASH_SAID = "\n".join([
+        "CommandLine: a-program.exe planted-secret",
+        "Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT",
+        "ExceptionAddress: 00007ff700001105 (a_program+0x0000000000001105)",
+        "ExceptionCode: c0000409 (Security check failure or stack buffer overrun)",
+        "   Parameter[0]: 0000000000000007",
+        "Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT",
+        "rip=00007ff700001105 rsp=000000f18dfff5e0",
+        "00 000000f1`8dfff5e0 00007ff7`00001200     a_program+0x1105",
+        "01 000000f1`8dfff610 00007ffd`e2bedd37     a_program+0x1200",
+        "02 000000f1`8dfff680 00000000`00000000     kernel32!BaseThreadInitThunk+0x17",
+        "other threads",
+        "rip=00007ffdf0dc0014",
+        "rip=00007ff700001190",
+        "   0  Id: 5d0.1b3c Suspend: 0 Teb: 000000f1`8d9c4000 Unfrozen",
+        "00 000000f1`8dfff5e0 00007ff7`00001200     ntdll!NtWaitForSingleObject+0x14",
+        "01 000000f1`8dfff5e0 00000000`00000000     a_program+0x1200",
+        ".  1  Id: 5d0.1b3d Suspend: 0 Teb: 000000f1`8d9c6000 Unfrozen",
+        "00 000000f1`8dfff5e0 00000000`00000000     a_program+0x1190",
+        "00007ff7`00000000 00007ff7`00030000   a_program   (no symbols)",
+    ])
+
+    def test_a_crashed_windows_program_names_its_functions_and_leaves_no_dump(self):
+        exe = self.program_with_symbols([
+            ("_RNvCseNxXbEvwlY8_10probe_dump26a_named_function_that_dies", 0x100), ("_RNCNvCseNxXbEvwlY8_10probe_dump4main0B3_", 0x180), ("next", 0x200),
+        ])
+        dump = self.scratch / "a-program.exe.77.dmp"
+        done = subprocess.CompletedProcess([], 0, self.CRASH_SAID)
+        dump.write_bytes(b"planted-secret")
+        with patch.object(gpui, "crash_dumps", self.scratch), patch.object(gpui.subprocess, "run", return_value=done) as run:
+            shown = gpui.crash_stack(exe, 77, 0xC0000409)
+        self.assertIn(str(dump), run.call_args.args[0])
+        self.assertEqual(shown.strip().splitlines(), [
+            "CRASHED with 0xc0000409, a-program.exe (77):",
+            "ExceptionCode: c0000409 (Security check failure or stack buffer overrun)",
+            "Parameter[0]: 0000000000000007",
+            "Subcode: 0x7 FAST_FAIL_FATAL_APP_EXIT",
+            "00 probe_dump::a_named_function_that_dies+0x5",
+            "01 probe_dump::main+0x80",
+            "02 kernel32!BaseThreadInitThunk+0x17",
+            "other threads",
+            "0  Id: 5d0.1b3c",
+            "00 ntdll!NtWaitForSingleObject+0x14",
+            "01 probe_dump::main+0x80",
+            ".  1  Id: 5d0.1b3d",
+            "00 probe_dump::main+0x10",
+        ])
+        self.assertFalse(dump.exists())
+
+    def test_a_crash_that_cannot_be_read_still_reports_itself_and_deletes_its_dump(self):
+        exe, dump = self.program_with_symbols([]), self.scratch / "a-program.exe.77.dmp"
+        for problem in (FileNotFoundError("no cdb"), subprocess.TimeoutExpired("cdb", 60), subprocess.CalledProcessError(1, "cdb"), MemoryError()):
+            dump.write_bytes(b"")
+            with patch.object(gpui, "crash_dumps", self.scratch), patch.object(gpui.subprocess, "run", side_effect=problem):
+                self.assertIn("its stack can't be read", gpui.crash_stack(exe, 77, 0xC0000005))
+            self.assertFalse(dump.exists())
+        with patch.object(gpui, "crash_dumps", self.scratch), patch.object(gpui, "CRASH_DUMP_BYTES", 1), \
+                patch.object(gpui.subprocess, "run", side_effect=AssertionError("too large to open")):
+            dump.write_bytes(b"22")
+            self.assertIn("the dump has 2 bytes", gpui.crash_stack(exe, 77, 0xC0000005))
+        self.assertFalse(dump.exists())
+        long = "\n".join(f"{index % 256:02x} 0000 0000 ntdll!X" for index in range(4 * gpui.CRASH_ROWS))
+        self.assertEqual(len(gpui.crash_rows(long, [], "a_program")), gpui.CRASH_ROWS)
+
+    def test_only_a_native_crash_on_a_github_windows_runner_is_looked_at(self):
+        with patch.object(gpui.subprocess, "run", side_effect=AssertionError("not a crash")):
+            self.assertEqual(gpui.crash_stack("x.exe", 1, 0xC0000005), "")
+            with patch.object(gpui, "crash_dumps", self.scratch):
+                self.assertEqual([gpui.crash_stack("x.exe", 1, code) for code in (0, 1, 101)], ["", "", ""])
+                for code in (0xC0000005, 0xC0000409, 0x80000003, 0x40000015):
+                    self.assertIn("CRASHED", gpui.crash_stack("x.exe", 1, code))
+        for platform, github in (("linux", "true"), ("darwin", "true"), ("win32", ""), ("win32", "false")):
+            with patch.object(gpui.sys, "platform", platform), patch.dict(os.environ, {"GITHUB_ACTIONS": github}), \
+                    patch.object(gpui.tempfile, "mkdtemp", side_effect=AssertionError("someone's own computer")), \
+                    gpui.keep_crash_dumps():
+                self.assertIsNone(gpui.crash_dumps)
+
+    def test_every_dump_is_deleted_when_the_run_ends(self):
+        registry, windows = MagicMock(), MagicMock()
+        windows.windll.kernel32.GetErrorMode.return_value = 3
+        registry.DeleteValue.side_effect = [FileNotFoundError("already gone"), None, None]
+        with patch.dict(sys.modules, winreg=registry, ctypes=windows), patch.object(gpui.sys, "platform", "win32"), \
+                patch.dict(os.environ, {"GITHUB_ACTIONS": "true", "RUNNER_TEMP": str(self.scratch)}), \
+                self.assertRaisesRegex(ValueError, "a test failed"), gpui.keep_crash_dumps():
+            folder = gpui.crash_dumps
+            (folder / "a-child-of-a-test.exe.5.dmp").write_bytes(b"planted-secret")
+            raise ValueError("a test failed")
+        windows.windll.kernel32.SetErrorMode.assert_called_once_with(1)
+        self.assertEqual(
+            [call.args[1] for call in registry.DeleteValue.call_args_list],
+            [call.args[1] for call in registry.SetValueEx.call_args_list],
+        )
+        self.assertEqual((gpui.crash_dumps, folder.exists()), (None, False))
+
+    def test_encoded_constants_are_not_part_of_a_rust_name(self):
+        for name, readable in (
+            ("_RINvCs1_4demo4fillKj10_KpKRe616263_KB2_Kan5_E", "demo::fill"),
+            ("_RINvC4demo4fillL0_G1_NtB2_4ItemE", "demo::fill::Item"),
+            ("_RINvC4demo4fillAhj10_E", "_RINvC4demo4fillAhj10_E"),
+            ("ZSTD_compress", "ZSTD_compress"),
+        ):
+            self.assertEqual(gpui.readable_name(name), readable)
+
+    def test_a_crash_is_part_of_the_failed_tests_output(self):
+        command = [sys.executable, "-c", "print('said before')"]
+        options = {"cwd": gpui.REPO, "env": os.environ.copy(), "timeout": 30, "label": "crash"}
+        with patch.object(gpui, "crash_stack", return_value="\nCRASHED\n") as looked:
+            _, output = gpui.run_logged(command, **options)
+            with contextlib.redirect_stdout(io.StringIO()) as shown:
+                gpui.run_logged(command, capture_output=False, **options)
+        self.assertRegex(output, r"said before\s+CRASHED")
+        self.assertIn("CRASHED", shown.getvalue())
+        self.assertEqual(looked.call_args.args[0], sys.executable)
 
     def test_a_slow_look_at_earlier_resets_counts_against_the_test_deadline(self):
         order = []
