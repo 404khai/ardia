@@ -34,3 +34,21 @@ has no noted time, so it doesn't bring an ungrouped folder back.
 
 What stays: Ardia notes a time only for moving a pin. A removal, a new name, a new address or a moved folder that wasn't sent
 before is undone when the computer joins again (#18459).
+
+## A removed pin that comes back
+
+After a pin is removed elsewhere, its tab can stay open as an ordinary tab, and a person may go on in it. If the pin comes back,
+it only takes a tab that still shows its page by `same_address` (#18537). Any other tab gets a key of its own, and the pin gets
+a new tab.
+
+With "All Open Tabs" synced, all computers share the left-over tab (#18575). So its new key is made of the old key and the
+address, the same on each of them (`adapters/pinned/shared_key.rs`). The rule only covers tabs left over from a removed pin, known
+by the pin's empty record (`removed_pins.rs`). A sleeping one nobody used is taken by the pin, so the page it showed isn't kept.
+Which page the removed pin had is only known until Ardia restarts. After that such a tab stays beside the pin.
+
+What stays:
+
+- A tab at the pin's page after a redirect, with a `#part`, or with `www.` or `http` is there beside the pin.
+- If a person goes on in a left-over shared tab and pins it, the old page can stay as an extra tab: if another computer has the
+  tab awake, after a restart, or if sync was turned off and on just before.
+- If an earlier left-over tab was cleaned up on only one computer, a shared tab can become two (#18731).
