@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import unittest
 import urllib.error
+import urllib.parse
 from unittest import mock
 
 ENGINE = pathlib.Path(__file__).resolve().parents[1]
@@ -304,6 +305,35 @@ class SplitHunks(unittest.TestCase):
         self.assertEqual(entry["path"], "x")
         self.assertEqual(len(entry["hunks"]), 2)
         self.assertIn("--- looks like a header\n", entry["hunks"][0])
+
+    def test_a_path_with_a_space_is_read_whole_from_every_patch_git_writes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = ["git", "-C", folder, "-c", "user.email=t@t", "-c", "user.name=t", "-c", "diff.renames=copies"]
+            run = lambda *args: subprocess.run([*git, *args], check=True, capture_output=True, text=True).stdout
+            run("init", "-q")
+            for name in ("a b.cc", "gone too.cc", "old name.cc", "run me.sh", "plain.cc"):
+                pathlib.Path(folder, name).write_text(f"{name}\n" + "line\n" * 20)
+            run("add", ".")
+            run("commit", "-qm", "before")
+            pathlib.Path(folder, "a b.cc").write_text("changed\n" + "line\n" * 20)
+            pathlib.Path(folder, "plain.cc").write_text("changed\n" + "line\n" * 20)
+            pathlib.Path(folder, "new one.cc").write_text("new\n")
+            os.unlink(os.path.join(folder, "gone too.cc"))
+            os.rename(os.path.join(folder, "old name.cc"), os.path.join(folder, "new name.cc"))
+            os.chmod(os.path.join(folder, "run me.sh"), 0o755)
+            run("add", "-A")
+            patch = run("diff", "--cached", "-M")
+        read = {(entry["old"], entry["new"], entry["kind"]) for entry in series_base.split_hunks(patch)}
+        self.assertEqual(read, {("a b.cc", "a b.cc", "modify"), ("plain.cc", "plain.cc", "modify"),
+                                (None, "new one.cc", "create"), ("gone too.cc", None, "delete"),
+                                ("old name.cc", "new name.cc", "rename"), ("run me.sh", "run me.sh", "modify")})
+
+    def test_a_date_after_the_path_and_line_ends_are_not_part_of_it(self):
+        for end in ("\n", "\r\n", "\t2026-12-28 10:00:00 +0000\n", "\t\n", " \n"):
+            for name in ("x/a.cc", "x/a b.cc"):
+                with self.subTest(end=end, name=name):
+                    [entry] = series_base.split_hunks(f"--- a/{name}{end}+++ b/{name}{end}@@ -1 +1 @@\n-x\n+y\n")
+                    self.assertEqual((entry["old"], entry["new"]), (name, name))
 
     def test_parse_offsets(self):
         output = "Checking patch a/b.cc...\nHunk #2 succeeded at 14 (offset -1 line).\nApplied patch a/b.cc cleanly.\n"
@@ -1174,6 +1204,15 @@ class RealSeries(unittest.TestCase):
             for path in list(required) + list(optional):
                 self.assertTrue(series_base.safe_relative(path), path)
 
+    def test_no_patch_names_a_path_the_build_would_cut_at_a_space(self):
+        for folder in ("engine/patches", "scripts/windows/engine/patches"):
+            for patch in sorted((series_base.REPO / folder).glob("*.patch")):
+                text = patch.read_text(encoding="utf-8", errors="surrogateescape")
+                named = {path for entry in series_base.split_hunks(text) for path in (entry["old"], entry["new"]) if path}
+                cut = {path for path in named if re.search(r"\s", path)}
+                self.assertFalse(cut, f"{patch.name}: engine/patches/series.py, scripts/windows/engine/series_win.py and "
+                                 "03-helium.py stop at the first space of a path. Teach them first (#18999).")
+
 
 class ExtensionTable(unittest.TestCase):
     def row(self, path, archive="a", digest="0"):
@@ -1251,7 +1290,7 @@ class Extend(unittest.TestCase):
         at = "refs/tags/1.2.3.4/" if repository == packer.CHROMIUM_REMOTE else f"{self.revision}/"
         if repository not in (packer.CHROMIUM_REMOTE, DEP_REPOSITORY) or not where.startswith(at):
             raise AssertionError(f"asked for {url}")
-        path = where[len(at):].rstrip("/")
+        path = urllib.parse.unquote(where[len(at):].rstrip("/"))
         held = self.src if repository == packer.CHROMIUM_REMOTE else self.checkout
         found = subprocess.run(["git", "-C", held, "ls-tree", "HEAD", "--", path], capture_output=True, text=True).stdout.split()
         if path and not found:
@@ -1282,7 +1321,7 @@ class Extend(unittest.TestCase):
         os.makedirs(os.path.join(self.src, "chrome"))
         os.makedirs(os.path.join(self.src, "components/store"))
         files = {"chrome/VERSION": "MAJOR=1\nMINOR=2\nBUILD=3\nPATCH=4\n", "chrome/f.cc": ORIGINAL,
-                 "components/store/new.cc": "store\n", "components/store/edited.cc": "upstream\n",
+                 "components/store/new.cc": "store\n", "components/store/new one.cc": "spaced\n", "components/store/edited.cc": "upstream\n",
                  "components/store/helium.cc": "upstream\n", "components/store/domsub.cc": "google.com\n",
                  "components/store/listed.cc": "no domain\n", KEPT: "google.com\n",
                  "components/store/both.cc": "google.com\n", "third/components/store/domsub.cc": "google.com\n"}
@@ -1293,7 +1332,7 @@ class Extend(unittest.TestCase):
         os.chmod(os.path.join(self.src, "chrome/f.cc"), 0o755)
         self.checkout = os.path.join(self.src, "third_party/dep/src")
         os.makedirs(os.path.join(self.checkout, "ui"))
-        for path, text in {"ui/view.ts": "view\n", "ui/run.sh": "run\n", "ui/patched.ts": "patched\n", "top.ts": "top\n", "BUILD.gn": "group\n",
+        for path, text in {"ui/view.ts": "view\n", "ui/run.sh": "run\n", "ui/patched.ts": "patched\n", "top.ts": "top\n", "BUILD.gn": "group\n", "ui/two words.ts": "words\n",
                            "ui/link_text.ts": "google.com\n"}.items():
             pathlib.Path(self.checkout, path).write_text(text)
         os.chmod(os.path.join(self.checkout, "ui/run.sh"), 0o755)
@@ -1438,6 +1477,8 @@ class Extend(unittest.TestCase):
     def test_check_only_refuses_every_file_extend_refuses_and_no_other(self):
         for path, taken in {
                 "components/store/new.cc": True, "chrome/f.cc": True, ".gitmodules": True,
+                "components/store/new one.cc": True, "components/store/no one.cc": False,
+                "third_party/dep/src/ui/two words.ts": True, "third_party/dep/src/ui/two": False,
                 "third_party/dep/src/ui/view.ts": True, "third_party/dep/src/ui/run.sh": True,
                 "third_party/dep/src/top.ts": True, "third_party/dep/src/BUILD.gn": True, "chrome/f.cc/part.cc": False,
                 "third_party/dep/src/ui/patched.ts": False, "third_party/dep/src/ui/link.ts": False,
@@ -1457,7 +1498,8 @@ class Extend(unittest.TestCase):
                 self.assertEqual((extend_takes, code), (taken, 0 if taken else 3), text)
 
     def test_a_pinned_dep_file_is_staged_as_extend_packs_it(self):
-        for name, held in (("ui/view.ts", b"view\n"), ("BUILD.gn", b"group\n"), ("ui/link_text.ts", b"9oo91e.qjz9zk\n")):
+        for name, held in (("ui/view.ts", b"view\n"), ("BUILD.gn", b"group\n"), ("ui/two words.ts", b"words\n"),
+                           ("ui/link_text.ts", b"9oo91e.qjz9zk\n")):
             with self.subTest(name=name):
                 self.check_dep_round_trip(name, held)
 

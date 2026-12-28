@@ -283,16 +283,20 @@ def pinned_git(checkout, *args, text=True):
     return subprocess.run(["git", "--no-replace-objects", "-C", checkout, *args], capture_output=True, text=text)
 
 
+def tree_entry(src, path, commit):
+    listed = pinned_git(src, "ls-tree", "-z", commit, "--", path)
+    meta, _, found = listed.stdout.partition("\0")[0].partition("\t")
+    return tuple(meta.split()) if listed.returncode == 0 and found == path else (None, None, None)
+
+
 def head_blob(src, path, commit="HEAD"):
-    listed = pinned_git(src, "ls-tree", commit, "--", path)
-    fields = listed.stdout.split()
-    if listed.returncode or len(fields) < 4 or fields[1] != "blob" or fields[3] != path or \
-            fields[0] not in ("100644", "100755"):
+    mode, kind, name = tree_entry(src, path, commit)
+    if kind != "blob" or mode not in ("100644", "100755"):
         return None
-    blob = pinned_git(src, "cat-file", "blob", fields[2], text=False)
+    blob = pinned_git(src, "cat-file", "blob", name, text=False)
     if blob.returncode:
         return None
-    return blob.stdout, 0o755 if fields[0] == "100755" else 0o644
+    return blob.stdout, 0o755 if mode == "100755" else 0o644
 
 
 GITLINK = "160000"
@@ -314,8 +318,8 @@ def checkout_holding(path, checkouts):
 
 
 def linked_revision(src, checkout, commit):
-    fields = pinned_git(src, "ls-tree", commit, "--", checkout).stdout.split()
-    return fields[2] if len(fields) == 4 and fields[0] == GITLINK and fields[3] == checkout else None
+    mode, _, revision = tree_entry(src, checkout, commit)
+    return revision if mode == GITLINK else None
 
 
 def tagged_blob(src, path, commit):
@@ -379,10 +383,10 @@ def resources_write(listing, path):
 
 @functools.lru_cache(maxsize=None)
 def helium_selectors(checkout, commit):
-    listed = pinned_git(checkout, "ls-tree", "-r", "--name-only", commit)
+    listed = pinned_git(checkout, "ls-tree", "-r", "-z", "--name-only", commit)
     if listed.returncode:
         raise series_base.Problem(f"can't list {checkout} at {commit}: {listed.stderr.strip()}")
-    names = listed.stdout.splitlines()
+    names = listed.stdout.split("\0")[:-1]
     texts = {}
     for name in names:
         if name in HELIUM_LISTINGS or name.startswith("patches/"):
