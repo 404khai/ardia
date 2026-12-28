@@ -4,6 +4,7 @@
   series-base-pack.py pack --platform linux|mac [--cpu CPU] [--base DIR] [--src DIR] [--dest DIR] [--no-verify]
   series-base-pack.py extend --platform linux|mac [--cpu CPU] [--archive ARCHIVE | --cache DIR] [--src DIR] [--dest DIR]
                              [--check-only] [--helium DIR] [--helium-platform DIR]
+  series-base-pack.py pin [ROWS.extensions.tsv]...
   series-base-pack.py publish ARCHIVE [--repo OWNER/NAME]
 
 pack runs on the builder, read-only on its tree. It takes from the series base (AC_SERIES_BASE, default
@@ -59,6 +60,10 @@ needs no tree at all: it fetches the pinned archive when it isn't cached, reads 
 beside the archives, and asks googlesource.com whether the tag or a DEPS checkout it links holds each file. It exits 0
 when extend can add every missing file (only the comparison with the builder's tree is left)
 and 3 when a file needs a full re-pack, which the Engine series base workflow does on CI's runners.
+
+pin merges the rows extend wrote beside its archive into scripts/engine/series-extensions.tsv and keeps that table
+sorted by path, then archive, so two changes that each add a row rarely touch the same lines. A row for the same path
+and archive replaces the old one. Without a file it only sorts. scripts/engine/tests fails on an unsorted table.
 
 publish runs where gh is signed in. It creates the prerelease series-base-<chromium>-<helium12> if needed, uploads
 the archive, its .sha256 and manifest (each one already there must match; an archive of the same files packed
@@ -551,6 +556,26 @@ def extension_pins(extended, paths, commit):
                    for path in sorted(paths))
 
 
+def merged_pins(*texts):
+    rows = {}
+    for text in texts:
+        for line in text.splitlines():
+            fields = line.split("\t")
+            if len(fields) != 5:
+                raise series_base.Problem(f"expected five tab-separated fields: {line!r}")
+            rows[fields[4], fields[0]] = line
+    return "".join(rows[key] + "\n" for key in sorted(rows))
+
+
+def cmd_pin(args):
+    table = series_base.EXTENSIONS
+    old = table.read_text() if table.exists() else ""
+    new = merged_pins(old, *(pathlib.Path(rows).read_text() for rows in args.rows))
+    if new != old:
+        table.write_text(new)
+    print(f"{table.name}: {len(new.splitlines())} rows, {'updated' if new != old else 'unchanged'}")
+
+
 def load_checker():
     spec = importlib.util.spec_from_file_location("series_zero_fuzz", series_base.REPO / "scripts/engine/series-zero-fuzz.py")
     module = importlib.util.module_from_spec(spec)
@@ -783,12 +808,14 @@ def main():
     extend.add_argument("--check-only", action="store_true")
     extend.add_argument("--helium")
     extend.add_argument("--helium-platform")
+    pin = sub.add_parser("pin")
+    pin.add_argument("rows", nargs="*")
     publish = sub.add_parser("publish")
     publish.add_argument("archive")
     publish.add_argument("--repo", default=os.environ.get("ARDIA_SERIES_BASE_REPO", "ardia-browser/ardia"))
     args = parser.parse_args()
     try:
-        {"pack": cmd_pack, "extend": cmd_extend, "publish": cmd_publish}[args.command](args)
+        {"pack": cmd_pack, "extend": cmd_extend, "pin": cmd_pin, "publish": cmd_publish}[args.command](args)
     except series_base.Problem as error:
         series_base.die(str(error), 2)
 

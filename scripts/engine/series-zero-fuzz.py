@@ -535,7 +535,7 @@ def tagged_source(version, path, cache):
     return TaggedSource(*entry, checkouts[checkout], f"{checkout} {revision}", inside)
 
 
-def stage_extensions(row, manifest, scratch, cache, table=series_base.TABLE.with_name("series-extensions.tsv")):
+def stage_extensions(row, manifest, scratch, cache, table=series_base.EXTENSIONS):
     if not table.exists():
         return
     selected = {}

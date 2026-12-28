@@ -1175,6 +1175,51 @@ class RealSeries(unittest.TestCase):
                 self.assertTrue(series_base.safe_relative(path), path)
 
 
+class ExtensionTable(unittest.TestCase):
+    def row(self, path, archive="a", digest="0"):
+        return f"{archive * 64}\t{'c' * 40}\t644\t{digest * 64}\t{path}\n"
+
+    def test_the_table_is_sorted_by_path_and_archive(self):
+        rows = series_base.EXTENSIONS.read_text()
+        self.assertEqual(rows, packer.merged_pins(rows),
+                         "sort scripts/engine/series-extensions.tsv with `scripts/engine/series-base-pack.py pin`")
+
+    def test_pins_sort_by_path_then_archive_and_a_new_row_replaces_its_old_one(self):
+        old = self.row("b/f.cc", "b") + self.row("b/f.cc", "a") + self.row("a/z.cc", "b")
+        merged = packer.merged_pins(old, self.row("a/b.cc") + self.row("b/f.cc", "a", "1"))
+        self.assertEqual(merged, self.row("a/b.cc") + self.row("a/z.cc", "b") + self.row("b/f.cc", "a", "1")
+                         + self.row("b/f.cc", "b"))
+        self.assertEqual(packer.merged_pins(merged, merged), merged)
+        for broken in ("a\tb\n", self.row("a/b.cc") + "\n", self.row("a/b.cc\tmore")):
+            with self.subTest(broken=broken), self.assertRaisesRegex(series_base.Problem, "five tab-separated"):
+                packer.merged_pins(broken)
+
+    def test_pin_merges_the_rows_extend_wrote_and_leaves_a_sorted_table_alone(self):
+        with tempfile.TemporaryDirectory() as folder:
+            table, rows = pathlib.Path(folder, "table.tsv"), pathlib.Path(folder, "out.extensions.tsv")
+            rows.write_text(self.row("m.cc"))
+            table.write_text(self.row("z.cc") + self.row("a.cc"))
+            with mock.patch.object(series_base, "EXTENSIONS", table), contextlib.redirect_stdout(io.StringIO()) as said:
+                packer.cmd_pin(argparse.Namespace(rows=[str(rows)]))
+                self.assertEqual(table.read_text(), self.row("a.cc") + self.row("m.cc") + self.row("z.cc"))
+                packer.cmd_pin(argparse.Namespace(rows=[]))
+        self.assertIn("3 rows, updated", said.getvalue())
+        self.assertIn("3 rows, unchanged", said.getvalue())
+
+    def test_two_changes_that_pin_files_in_different_places_merge(self):
+        base = self.row("b.cc") + self.row("f.cc")
+        first, second = self.row("a.cc"), self.row("d.cc")
+        for add, clean in ((packer.merged_pins, True), (lambda table, row: table + row, False)):
+            with self.subTest(sorted=clean), tempfile.TemporaryDirectory() as folder:
+                files = [pathlib.Path(folder, name) for name in ("ours", "base", "theirs")]
+                for file, text in zip(files, (add(base, first), base, add(base, second))):
+                    file.write_text(text)
+                merged = subprocess.run(["git", "merge-file", "-p", *files], capture_output=True, text=True)
+                self.assertEqual(merged.returncode == 0, clean)
+                if clean:
+                    self.assertEqual(merged.stdout, packer.merged_pins(base, first, second))
+
+
 DEP_REPOSITORY = "https://dep.googlesource.com/dep"
 DOMSUB_SCRIPT = """import pathlib, re, sys
 _, command, _, regexes, _, listing, _, cache, tree = sys.argv

@@ -715,7 +715,9 @@ re-pack needs step 3 on a reset tree, which on the Mac costs a 17k to 80k-step r
 accepts the files.
 
 Contributors without release access can commit the generated `.extensions.tsv` rows for each platform in
-`scripts/engine/series-extensions.tsv`. Each row pins the published archive's SHA-256, Chromium commit, file mode,
+`scripts/engine/series-extensions.tsv`. Merge them with `scripts/engine/series-base-pack.py pin <file>.extensions.tsv`,
+which keeps the table sorted by path, then archive, so two changes that add rows rarely conflict (#18971); a test fails
+on an unsorted table, and `pin` without a file sorts it. Each row pins the published archive's SHA-256, Chromium commit, file mode,
 the SHA-256 of Chromium's own file, and path. For that exact archive, the checker verifies the commit against the Chromium pin and runs
 the packer's step 3 exclusions against the pinned Helium repositories. It checks the file mode and Git blob ID
 against the Chromium tag on Gitiles, even for cached files. Missing files come from Chromium's GitHub mirror. A row for
