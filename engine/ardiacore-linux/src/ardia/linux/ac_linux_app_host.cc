@@ -2169,6 +2169,17 @@ class LinuxAppHost : public BrowserCollectionObserver,
     return browser;
   }
 
+  Browser* NewHistoryPage(uint64_t parent, Profile* profile) {
+    Browser* browser = NewPage(parent, profile);
+    if (browser && IsRunningOnWayland()) {
+      if (Browser* shown = ardia::desktop::ShownBrowserIn(
+              hosted_, extension_view_browsers_, parent, profile)) {
+        linux_app::InheritWaylandViewport(browser, shown, parent);
+      }
+    }
+    return browser;
+  }
+
   void ParkBrowser(Browser* browser) {
     const uint32_t xid = X11WindowOf(browser);
     if (xid != 0) {
@@ -3513,7 +3524,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
     hooks.existing_browser = base::BindRepeating(
         &LinuxAppHost::ExistingBrowserIn, base::Unretained(this));
     hooks.create_browser = base::BindRepeating(
-        &LinuxAppHost::NewPage, base::Unretained(this));
+        &LinuxAppHost::NewHistoryPage, base::Unretained(this));
     hooks.close_browser = base::BindRepeating(
         &LinuxAppHost::CloseNewPage, base::Unretained(this));
     hooks.attach_tab = base::BindRepeating(&LinuxAppHost::AttachTab,

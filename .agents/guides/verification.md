@@ -20,6 +20,8 @@ Every row above that the user can notice also ships a before/after video of the 
 
 Record the old build failing and the new build passing in the same state and crop, inspect the decoded frames yourself for clipped text, overlap, flicker, or staging bugs, and stitch them into one MP4 (Homebrew `ffmpeg` lacks `drawtext`, so render labels as PNGs and `overlay` them). Seed `session.json` before launch rather than sending shortcuts to change modes.
 
+For Wayland background restore (#18985), check both the hidden page’s `devicePixelRatio` and its viewport before selecting it. Chromium reads the root surface’s preferred scale for the renderer even when the hosted window already has the right bounds and scale. On a scaled headless output, scroll a fixed-height loopback page once, select a second page, quit and relaunch. Wait for the article GET and a hidden-page reading before Ctrl+1, then compare the settled CSS scroll offset across three restarts.
+
 ## Never Steal Focus: Hidden Instances
 
 Launch test builds only as background instances with an isolated scratch data dir:
