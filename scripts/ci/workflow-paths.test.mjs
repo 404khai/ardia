@@ -3315,6 +3315,8 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
     const check = find("check-verifier");
     const fallback = find("verify-cache");
     const build = find("build");
+    const compress = steps.find((step) => step.name === "Compress Windows binaries");
+    assert.ok(steps.indexOf(compress) > steps.indexOf(build));
     assert.ok(steps.indexOf(restore) > steps.findIndex((step) => step.run?.includes("gpui-cache-times.py restore")));
     assert.match(restore.uses, /^actions\/cache\/restore@/);
     assert.equal(restore.with["restore-keys"], undefined);
@@ -3337,6 +3339,9 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
       t.after(() => rmSync(dir, { recursive: true, force: true }));
       const [binary, pdb] = restore.with.path.trim().split("\n").map((path) => path.replace("${{ runner.temp }}", dir));
       mkdirSync(dirname(binary), { recursive: true });
+      const tools = join(dir, "tools");
+      mkdirSync(tools);
+      writeFileSync(join(tools, "zstd"), '#!/bin/bash\nfor file in "${@:3}"; do cp "$file" "$file.zst"; done\n', { mode: 0o755 });
       if (cached !== null) writeFileSync(binary, cached);
       if (cachedPdb !== null) writeFileSync(pdb, cachedPdb);
       const reused = Boolean(cached) && cachedPdb !== null && cachedMatches;
@@ -3370,11 +3375,18 @@ test("Windows reuses only a nonempty exact verifier hit and retains the Cargo fa
         ${check.run}
         VERIFIER_READY=$(sed -n 's/^ready=//p' "$GITHUB_OUTPUT")
       `;
-      const result = spawnSync("bash", ["-eo", "pipefail", "-c", stub + build.run], {
-        cwd: dir, encoding: "utf8", env: { ...process.env, ...env, APP_PROFILE: "ci-package", RUNNER_TEMP: dir,
-          GITHUB_OUTPUT: join(dir, "output"), GITHUB_STEP_SUMMARY: join(dir, "summary") },
-      });
-      assert.equal(result.status, 0, result.stdout + result.stderr);
+      const run = (script) => {
+        const result = spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+          cwd: dir, encoding: "utf8", timeout: 20000, env: { ...process.env, ...env, APP_PROFILE: "ci-package", RUNNER_TEMP: dir, PATH: `${tools}:${process.env.PATH}`,
+            GITHUB_OUTPUT: join(dir, "output"), GITHUB_STEP_SUMMARY: join(dir, "summary") },
+        });
+        assert.equal(result.status, 0, result.error?.message ?? result.stdout + result.stderr);
+      };
+      run(stub + build.run);
+      run(`sleep() { command sleep 0.01; }\n${compress.run}`);
+      for (const file of ["ardia_app_host.dll", "ardia_app_host.pdb", "ardia-update-verify.exe", "ardia_update_verify.pdb"]) {
+        assert.equal(readFileSync(join(dir, "win-bins", `${file}.zst`), "utf8"), readFileSync(join(dir, "win-bins", file), "utf8"), file);
+      }
       assert.equal(readFileSync(join(dir, "win-bins/ardia-update-verify.exe"), "utf8").trim(), reused ? cached : "built");
       assert.equal(readFileSync(join(dir, "win-bins/ardia_update_verify.pdb"), "utf8").trim(), reused ? cachedPdb : "built");
       assert.equal(existsSync(join(dir, "win-build/verify.log")), !reused);
