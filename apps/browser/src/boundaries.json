@@ -2222,14 +2222,15 @@
     {
       "id": "rust-external-drop:ardia-ui/src/window/outside_drop.rs",
       "source": "other-app",
-      "guard": "OutsideDrop puts a drop listener on an element together with the check for what it can use: a file drag needs at least one path, a link or text drag has to pass the place's own check (a link that opens a tab, an http(s) link, or words). A refused drag never reaches the listener, and the other app hears that nothing took it. The check opens and reads nothing; what an accepted drop may do is guarded by the listener's own row",
+      "guard": "OutsideDrop puts a drop listener on an element together with the check for what it can use: a file drag needs at least one path, a link or text drag has to pass the place's own check (a link that opens a tab, an http(s) link, or words). A refused drag never reaches the listener, and the other app hears that nothing took it. The check opens and reads nothing; what an accepted drop may do is guarded by the listener's own row. A bookmark takes its name from the text only when the drag had one link in all (name_of_only_link)",
       "checks": [
+        "crates/ardia-ui/src/tests/bookmarks_bar.rs#a_bookmark_never_takes_the_name_of_a_link_that_was_left_out",
         "crates/ardia-ui/src/window/outside_drop.rs#fn takes(",
         "crates/ardia-ui/src/window/outside_drop.rs#fn opens_a_tab(",
         "crates/ardia-ui/src/window/outside_drop.rs#pub fn web_links",
         "crates/ardia-ui/src/tests/outside_drop.rs#each_place_in_the_sidebar_and_the_bars_reports_a_drop_as_what_it_did"
       ],
-      "count": 15
+      "count": 16
     },
     {
       "id": "rust-external-drop:ardia-ui/src/window/browser_window.rs",

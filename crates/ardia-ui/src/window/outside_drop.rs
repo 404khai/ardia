@@ -55,6 +55,12 @@ pub fn web_links(items: &ExternalItems) -> Vec<&String> {
     items.urls().iter().filter(is_web).collect()
 }
 
+pub fn name_of_only_link(items: &ExternalItems) -> Option<&str> {
+    items
+        .text()
+        .filter(|_| items.urls().len() == 1 && !items.links_left_out)
+}
+
 pub fn has_web_link(items: &ExternalItems) -> bool {
     !web_links(items).is_empty()
 }

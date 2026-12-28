@@ -2526,6 +2526,7 @@ mod tests {
             paths: Vec::new(),
             urls: urls.iter().map(|u| (*u).to_owned()).collect(),
             text: text.map(str::to_owned),
+            links_left_out: false,
         };
         assert_eq!(
             dropped_entries(

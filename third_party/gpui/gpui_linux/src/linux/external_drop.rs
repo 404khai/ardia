@@ -38,6 +38,7 @@ pub(crate) struct DropReader {
     paths: Vec<PathBuf>,
     urls: Vec<String>,
     text: Option<String>,
+    links_left_out: bool,
 }
 
 impl DropReader {
@@ -104,6 +105,7 @@ impl DropReader {
     }
 
     fn add_links(&mut self, list: &str) {
+        self.links_left_out = false;
         for link in list.lines() {
             let link =
                 link.trim_matches(|c: char| c.is_whitespace() || c == '\0' || c == '\u{feff}');
@@ -113,10 +115,16 @@ impl DropReader {
             match Url::parse(link) {
                 Ok(url) if url.scheme() == "file" => match url.to_file_path() {
                     Ok(path) => self.paths.push(path),
-                    Err(()) => log::error!("a dropped file link names no path here"),
+                    Err(()) => {
+                        self.links_left_out = true;
+                        log::error!("a dropped file link names no path here");
+                    }
                 },
                 Ok(_) => self.urls.push(link.to_owned()),
-                Err(problem) => log::warn!("a dropped link can't be read: {problem}"),
+                Err(problem) => {
+                    self.links_left_out = true;
+                    log::warn!("a dropped link can't be read: {problem}");
+                }
             }
         }
     }
@@ -140,7 +148,8 @@ impl DropReader {
             let paths = self.paths.iter().cloned().collect();
             return Some(DroppedPayload::Paths(ExternalPaths(paths)));
         }
-        ExternalItems::from_drag(self.urls.clone(), self.text.clone()).map(DroppedPayload::Items)
+        ExternalItems::from_drag(self.urls.clone(), self.text.clone(), self.links_left_out)
+            .map(DroppedPayload::Items)
     }
 }
 
@@ -180,6 +189,7 @@ mod tests {
             paths: Vec::new(),
             urls: urls.iter().map(|url| (*url).to_owned()).collect(),
             text: text.map(str::to_owned),
+            links_left_out: false,
         }))
     }
 
@@ -239,6 +249,22 @@ mod tests {
             reader.payload(),
             items(&["https://a.test/"], Some("https://a.test/"))
         );
+    }
+
+    #[test]
+    fn a_list_says_when_one_of_its_links_was_left_out() {
+        for (list, urls, left_out) in [
+            ("https://a.test/\r\nmailto:a@a.test", 2, false),
+            ("# note\r\nhttps://a.test/", 1, false),
+            ("https://a.test/\r\nno link", 1, true),
+            ("file://elsewhere/a\r\nhttps://a.test/", 1, true),
+        ] {
+            let (_, reader) = read(&[(URI_LIST, list.as_bytes()), (TEXT, b"A name")]);
+            let Some(DroppedPayload::Items(items)) = reader.payload() else {
+                panic!("{list}");
+            };
+            assert_eq!((items.urls.len(), items.links_left_out), (urls, left_out));
+        }
     }
 
     #[test]
