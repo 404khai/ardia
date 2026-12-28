@@ -809,6 +809,19 @@
       "detected": false
     },
     {
+      "id": "other-app-drag:ExternalItems",
+      "source": "other-app",
+      "guard": "A link or text another program drags over the Windows or Mac app is measured before it is decoded: a value over ExternalItems::MAX_BYTES (4 MiB) is left out whole, never cut, and a link beside it stays. Web addresses together get the same 4 MiB on the Mac; Windows reads one. Files win over both. The views open only http(s) links, at most 50, and search or insert text only where it was dropped",
+      "checks": [
+        "third_party/gpui/gpui/src/interactive.rs#pub fn fits",
+        "third_party/gpui/gpui_windows/src/external_drop/tests.rs#oversized_text_is_left_out_whole_and_keeps_the_link_beside_it",
+        "third_party/gpui/gpui_macos/src/window/external_drop.rs#oversized_text_is_left_out_whole_and_keeps_the_link_beside_it",
+        "crates/ardia-ui/src/sidebar/drag.rs#fn is_web_drop",
+        "crates/ardia-ui/src/window/page_overlays.rs#pub fn dropped_entries"
+      ],
+      "detected": false
+    },
+    {
       "id": "installed-app-launch:linkCaptured",
       "source": "other-app",
       "guard": "A captured link reaches the engine's app launch only after admit_incoming_url accepts it (external links) or as the page's committed link URL (new-tab clicks), both refused for anything but plain web addresses; the engine call refuses an invalid url and answers an error the app ignores when the app id is unknown",
