@@ -20,7 +20,8 @@ Logic is written once. Only code that calls the OS is written per platform.
 ## Status (#5416)
 
 Windows ships the GPUI app: `make-installer.ps1` and `smoke-gpui.ps1` refuse a folder without `ArdiaApp.dll`, so no
-installed build opens the WebUI shell on its own. The WebUI shell this document describes (Chromium's
+installed build opens the WebUI shell, not even when an old shortcut or registration still passes `--ardia-shell=webui`
+(#18837): the engine chooses that shell only where `ArdiaApp.dll` is missing. The WebUI shell this document describes (Chromium's
 `chrome.exe` as `Ardia.exe`, serving the shared desktop UI from `apps/desktop` at `chrome://ardia/`) was removed with
 its packaging, installer, `windows-alpha` feed and `windows.yml`; the last tree that had them is `da91d83d26`. The
 Windows engine still builds (x64 on CI's engine workflows, ARM64 on `mini`, `spec/engine/build-windows.md`) from
@@ -97,8 +98,9 @@ is one folder: Chromium's launcher as `Ardia.exe`, `chrome.dll` and the engine's
 `ardia-ui\` (`pnpm -C apps/desktop build:win`, served from `chrome://ardia/`), `ardia-webui-migrate.exe`,
 `ardia-update-verify.exe` with the pinned `windows-update.pem`, and `Ardia.build.json`. `scripts/windows/assemble-webui.ps1`
 puts an engine and that UI build together and gives the launcher Ardia's icon and name ("Packaging, installing and
-upgrading the WebUI shell" below has its switches). A browser process started without `--ardia-shell` or `--headless` opens the
-WebUI shell in the WebUI profile (`%LOCALAPPDATA%\Ardia WebUI\Chromium`), as `--ardia-shell=webui` does, and a child
+upgrading the WebUI shell" below has its switches). Without `ArdiaApp.dll` beside the launcher, a browser process started without `--ardia-shell` or `--headless` opens the
+WebUI shell in the WebUI profile (`%LOCALAPPDATA%\Ardia WebUI\Chromium`), as `--ardia-shell=webui` does. Beside
+`ArdiaApp.dll` neither does, and `--headless --ardia-shell=webui` runs as plain `--headless` (#18837). A child
 process (`--type=` with a value) is no shell ("Selecting the shell and keeping real data out" below). The engine's
 app path (named after the React Native app it first loaded), taken with `--ardia-shell=rnw` or with `ArdiaApp.dll` beside
 the launcher, is the one every GPUI install uses.
