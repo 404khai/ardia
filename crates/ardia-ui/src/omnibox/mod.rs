@@ -2500,6 +2500,7 @@ mod tests {
                                 visits: 1,
                                 last_visit: 1,
                                 visit_times: vec![],
+                                earlier_visit: None,
                             })
                             .collect(),
                     },
@@ -2567,6 +2568,7 @@ mod tests {
                             visits: 1,
                             last_visit: 1,
                             visit_times: vec![],
+                            earlier_visit: None,
                         })
                         .collect(),
                 },
