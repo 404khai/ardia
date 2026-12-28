@@ -69,9 +69,11 @@ export function windowToShow(windowKind, atStart, atEnd) {
 export async function endsWithin(child, ms, what) {
   if (exited(child)) return;
   let timer;
-  const late = new Promise((_, fail) => { timer = setTimeout(() => fail(new Error(`${what} didn't end within ${Math.round(ms / 1000)} s`)), ms); });
-  const ended = new Promise((done, fail) => child.once("exit", done).once("error", (error) => fail(new Error(`${what} didn't start: ${error.message}`))));
-  await Promise.race([ended, late]).finally(() => clearTimeout(timer));
+  const late = new Promise((done) => { timer = setTimeout(done, ms, true); });
+  const ended = new Promise((done, fail) => child.once("exit", () => done(false)).once("error", (error) => fail(new Error(`${what} didn't start: ${error.message}`))));
+  if (!(await Promise.race([ended, late]).finally(() => clearTimeout(timer)))) return;
+  await stop(child, "SIGKILL");
+  throw new Error(`${what} didn't end within ${Math.round(ms / 1000)} s`);
 }
 
 export function cropTo(main, screen) {
@@ -102,12 +104,7 @@ export function checkRetinaScreen({ child }) {
 
 export async function endRetinaScreen({ child, program, args, display }, timeoutMs = 20_000) {
   child.stdin.destroy();
-  try {
-    await endsWithin(child, timeoutMs, "The 2x screen");
-  } catch (error) {
-    await stop(child, "SIGKILL");
-    throw error;
-  }
+  await endsWithin(child, timeoutMs, "The 2x screen");
   const look = spawn(program, [...args, display], { stdio: "ignore" });
   await endsWithin(look, timeoutMs, "The look for the 2x screen");
   if (look.exitCode !== 0) throw new Error("macOS still has the 2x screen");

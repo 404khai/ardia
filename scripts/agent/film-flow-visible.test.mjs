@@ -94,6 +94,15 @@ test("the film waits until its 2x screen is gone, and ends one that hangs", asyn
   assert.equal(stuck.child.signalCode, "SIGKILL");
 });
 
+test("a look for the 2x screen that hangs is ended with its film", { skip: process.platform === "win32" && "a Mac tool" }, () => {
+  const film = `import { endRetinaScreen } from ${JSON.stringify(new URL("./film-flow-visible.mjs", import.meta.url).href)};
+    const gone = { exitCode: 0, stdin: { destroy() {} } };
+    await endRetinaScreen({ child: gone, program: "sleep", args: [], display: "60" }, 200).catch(({ message }) => console.log(message));`;
+  const ran = spawnSync(process.execPath, ["--input-type=module", "-e", film], { encoding: "utf8", timeout: 20_000 });
+  assert.match(ran.stdout, /The look for the 2x screen didn't end within 0 s/, ran.stderr);
+  assert.deepEqual([ran.status, ran.signal], [0, null], "nothing keeps the film and its pointer lock alive");
+});
+
 test("the 2x screen's program starts only on GitHub's own Macs, and hears the film end from its first line", () => {
   const program = readFileSync(fileURLToPath(new URL("./film-flow-retina.mm", import.meta.url)), "utf8");
   assert.match(program, /\n  WatchForTheFilmsEnd\(\);\s*if \(!RunsOnHostedMac\(\)\) return Fail\([^]*initWithDescriptor/);
@@ -143,6 +152,8 @@ test("a recorder that never ends fails the film instead of holding the pointer l
   const stuck = spawn("sleep", ["600"], { stdio: "ignore" });
   t.after(() => stuck.kill("SIGKILL"));
   await assert.rejects(endsWithin(stuck, 200, "screencapture"), /screencapture didn't end within 0 s/);
+  assert.equal(stuck.signalCode, "SIGKILL", "it was ended, and its exit was waited for");
+  assert.throws(() => process.kill(stuck.pid, 0), { code: "ESRCH" });
   const done = spawn("sleep", ["0"], { stdio: "ignore" });
   await endsWithin(done, 30_000, "screencapture");
   await endsWithin(done, 0, "screencapture");
