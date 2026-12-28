@@ -24,6 +24,7 @@ pub struct Node {
     pub label: String,
     pub presses: bool,
     pub disabled: bool,
+    pub adjusts: bool,
 }
 
 pub fn assert_disabled_controls_offer_nothing(tree: &TreeUpdate) {
@@ -68,6 +69,10 @@ pub fn tree(cx: &mut TestAppContext, window: AnyWindowHandle) -> Vec<Node> {
             label: data.label().unwrap_or_default().to_owned(),
             presses: data.supports_action(A11yAction::Click),
             disabled: data.is_disabled(),
+            adjusts: data.numeric_value().is_some()
+                && data.supports_action(A11yAction::SetValue)
+                && data.supports_action(A11yAction::Increment)
+                && data.supports_action(A11yAction::Decrement),
         })
         .collect()
 }
