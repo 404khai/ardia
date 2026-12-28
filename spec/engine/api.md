@@ -593,7 +593,7 @@ the DevTools layout, secret services, the file chooser and the terminate hook). 
 
 Outside the 60, `set_policy` is app state: `DesktopEngine` keeps the policy and its question handler (wired with the
 `op` verbs) answers every [question](#questions) from it, the way `answer_question` does on the Mac.
-| Mac only for now | 3 | `page_view` and `set_scroll_observer` (both name an `NSView`; see [Open questions](#open-questions)), `ask_before_terminating`'s AppKit hook (desktop uses the `askBeforeTerminating` op and the `holdsTerminate` question) |
+| Mac only for now | 3 | `page_view` and `set_scroll_observer` (both name an `NSView`; see [Open questions](#open-questions)), `ask_before_terminating`'s AppKit hook (Linux uses the `askBeforeTerminating` op, sent as the app starts, and the `holdsTerminate` question; the Windows engine has neither) |
 
 ### Adding an engine action
 
@@ -886,7 +886,7 @@ With #5494: `DesktopEngine` sends the `op` verbs for the methods in [Coverage](#
 `crates/ardia-engine/src/desktop_ops.rs`; ids go out as keys, handles and profile names and come back the same way),
 keeping `tab.call` and `host.info` where v1 engines answer them and falling back to the old answer where an
 `unsupported` reply means a v1 engine (`ask_before_leaving`, `profile_info`, the prompts, `sleep_if_unused`). The
-quit-flow commands (`askBeforeTerminating`, `answerTerminate`, `resolveCloseWithDownloads`) stay with #5463. The
+quit-flow commands `answerTerminate` and `resolveCloseWithDownloads` stay with #5463; `askBeforeTerminating` goes to the Linux engine since #18597. The
 app exports moved into `crates/ardia-app-host`, and `loader/mod.rs` no longer looks for `ardiacore.dll` or
 `libardiacore.so` exporting `ardia_engine_api`: the engine loads the app, and the `ardia` binary on Linux and Windows
 runs only on the mock engine, in a scratch folder.

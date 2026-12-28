@@ -2816,12 +2816,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
                 request,
                 close_anyway,
             } => self.resolve_open_confirmation(request, close_anyway),
-            GlobalCommand::AskBeforeTerminating => {
-                self.shared.note_unsupported_op();
-                Err(EngineError::Unsupported(
-                    "resolve engine prompts outside the desktop host",
-                ))
-            }
+            GlobalCommand::AskBeforeTerminating => self.ask_before_quits_it_starts(),
             command => self.global_op(command),
         }
     }
@@ -3776,6 +3771,27 @@ mod tests {
             assert_eq!(
                 ask(json!({ "question": "dialogParent", "window": broken })),
                 None
+            );
+        }
+    }
+
+    #[test]
+    fn the_engine_hears_whether_the_app_still_holds_a_quit_even_while_the_app_is_busy() {
+        struct Holds(bool);
+        impl HostPolicy for Holds {
+            fn holds_terminate(&self) -> bool {
+                self.0
+            }
+        }
+        let (engine, _host, _window, _profile) = desktop();
+        for held in [true, false] {
+            engine.set_policy(Arc::new(Holds(held)));
+            let _busy = engine.shared.state.lock();
+            assert_eq!(
+                engine
+                    .shared
+                    .answer(&json!({ "question": "holdsTerminate" })),
+                Some(json!(held))
             );
         }
     }
