@@ -298,8 +298,8 @@ only the fields its `size` covers. The table itself starts with `version` and th
    | `Answered(a, quit)` | the app answered `a` | a yes stands: answer yes; a no: ask | `Idle`, and a yes leaves shutdown | for `a`, or one naming no attempt: same as a cancel |
    | `ShuttingDown(a?)` | `willShutDown` arrived, or the app committed its own quit | answer yes at once | `Idle`, leaves shutdown | stays |
 
-   - The app's answer carries the attempt its flow was asked for (`app_decided`), never the ledger's newest, and a
-     flow whose attempt was replaced or ended answers nothing. A numbered answer never resolves an unnumbered
+   - The app's answer goes to the newest request of the quit its flow was asked for. When that quit is over, or the app
+     has already asked again for a newer request, the flow answers nothing. A numbered answer never resolves an unnumbered
      quit, or the reverse: `DesktopEngine` sends an answer only when its `attempt` equals the open one, and
      otherwise sends nothing, counts it and returns an error, so the app runs its refusal path. An answer that names no attempt (`answer_terminate`) is refused with
      an error and counted, since every quit on Linux and Windows has one.
@@ -313,11 +313,13 @@ only the fields its `size` covers. The table itself starts with `version` and th
      whether the engine is shutting down now (`willShutDown` sets it, `quitCancelled` clears it,
      `EventBus::engine_shutting_down`): a cancel applied while a newer `willShutDown` is already published keeps the
      app in shutdown and leaves program control's deferred stop alone.
-   - A yes belongs to the quit it was given for and to the requests that replaced that quit while it was open. The ledger
-     gives such a series one number (`EventBus::open_quit_series`), however many requests it has, and the app notes it with
-     the yes. A quit that begins while none is open gets the next number. A finished save, a new request and a resync look
-     for the open quit with the noted number, also when its events are still queued or were lost, so a quit that begins
-     after the old one was cancelled or given up is always asked about.
+   - An answer, yes or no, belongs to the quit it was given for and to the requests that replaced that quit while it was
+     open. The ledger gives such a series one number (`EventBus::open_quit_series`), however many requests it has, and the
+     app notes it when it reads a request. So an answer also counts when the app hasn't read the newest request yet
+     (#18724). A yes that still waits for a rejected update to be cancelled counts for later requests, too. A quit that
+     begins while none is open gets the next number. A finished save, a new request and a resync look for the open quit
+     with the noted number, also when its events are still queued or were lost, so a quit that begins after the old one
+     was cancelled or given up is always asked about.
      When a notice says that a quit was given up and the ledger holds none, whatever the app was asking or saving for is over.
    - A request the app reaches after its quit already ended in the ledger is ignored. A `willShutDown` the app
      reaches after the engine has since cancelled that shutdown changes nothing. After applying a cancel, the app
