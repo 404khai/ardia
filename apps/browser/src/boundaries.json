@@ -4238,7 +4238,7 @@
       "checks": [
         "crates/ardia-app/src/system_probe/linux_browser.rs#installed",
         "crates/ardia-app/src/system_probe/linux_browser.rs#xdg_settings",
-        "crates/ardia-app/src/system_probe/linux_browser.rs#is_executable_file",
+        "crates/ardia-fs/src/fs_modes/unix.rs#is_runnable_file",
         "crates/ardia-app/src/system_probe/linux_browser.rs#matches_installation",
         "crates/ardia-app/src/system_setup/linux.rs#registered_browser",
         "crates/ardia-app/src/system_probe/windows.rs#query_string",

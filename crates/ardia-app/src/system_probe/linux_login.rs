@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use ardia_fs::fs_modes::{KEEPS_EXECUTE_BITS, mode_of};
+use ardia_fs::fs_modes::is_runnable_file;
 
 const LINUX_LAUNCHER_NAME: &str = "ardia-launch";
 const LINUX_EXEC_RESERVED: &str = " \t\n\"'\\><~|&;$*?#()`=";
@@ -15,11 +15,6 @@ pub(crate) fn linux_is_flatpak(flatpak_id: Option<&OsStr>, flatpak_info_exists: 
     flatpak_info_exists || flatpak_id.is_some_and(|id| !id.is_empty())
 }
 
-pub(crate) fn is_executable_file(path: &Path) -> bool {
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.is_file() && (!KEEPS_EXECUTE_BITS || mode_of(&meta) & 0o111 != 0))
-}
-
 pub(crate) fn linux_login_executable(
     appimage: Option<&OsStr>,
     current_exe: Option<&Path>,
@@ -29,7 +24,7 @@ pub(crate) fn linux_login_executable(
     }
     let exe = current_exe?;
     if let Some(launcher) = exe.parent().map(|dir| dir.join(LINUX_LAUNCHER_NAME))
-        && is_executable_file(&launcher)
+        && is_runnable_file(&launcher)
     {
         return Some(launcher);
     }

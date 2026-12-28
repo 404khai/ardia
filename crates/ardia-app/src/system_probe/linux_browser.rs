@@ -2,6 +2,8 @@ use std::ffi::OsStr;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use ardia_fs::fs_modes::is_runnable_file;
+
 use crate::linux_update_kind::{MARKER_NAME, PackageManager, read_marker};
 use crate::platform::linux_login::{autostart_fs::read_desktop_entry, parse_exec};
 
@@ -34,17 +36,10 @@ pub(super) fn installed() -> Option<PathBuf> {
     xdg_settings(&path)
 }
 
-fn is_executable_file(path: &Path) -> bool {
-    path.is_file()
-        && std::ffi::CString::new(path.as_os_str().as_encoded_bytes()).is_ok_and(|file| unsafe {
-            libc::faccessat(libc::AT_FDCWD, file.as_ptr(), libc::X_OK, libc::AT_EACCESS) == 0
-        })
-}
-
 fn xdg_settings(path: &OsStr) -> Option<PathBuf> {
     let tool = std::env::split_paths(path)
         .map(|dir| dir.join("xdg-settings"))
-        .find(|candidate| is_executable_file(candidate))?;
+        .find(|candidate| is_runnable_file(candidate))?;
     if !tool.is_absolute() {
         warn_about_search_paths();
         return None;
@@ -72,7 +67,7 @@ fn warn_about_search_paths() {
 fn program(name: &str, path: &OsStr) -> Option<PathBuf> {
     let file = Path::new(name);
     if file.is_absolute() {
-        return is_executable_file(file).then(|| file.to_owned());
+        return is_runnable_file(file).then(|| file.to_owned());
     }
     if name.is_empty() || name.contains('/') {
         return None;
@@ -83,7 +78,7 @@ fn program(name: &str, path: &OsStr) -> Option<PathBuf> {
             return None;
         }
         let candidate = dir.join(name);
-        if is_executable_file(&candidate) {
+        if is_runnable_file(&candidate) {
             return Some(candidate);
         }
     }
@@ -284,9 +279,7 @@ fn launches_copy(command: &Path, exe: &Path, launch: &Path, nix: Option<&Path>) 
     if real == exe {
         return true;
     }
-    if exe.file_name() != Some(OsStr::new("ardia"))
-        || !is_executable_file(exe)
-        || launch.is_symlink()
+    if exe.file_name() != Some(OsStr::new("ardia")) || !is_runnable_file(exe) || launch.is_symlink()
     {
         return false;
     }

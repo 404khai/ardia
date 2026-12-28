@@ -98,9 +98,7 @@ pub fn same_file(entry: &Path, other: &Path) -> bool {
 
 pub fn shadowed(dir: &Path, name: &str) -> Option<PathBuf> {
     let path = dir.join(name);
-    std::fs::metadata(&path)
-        .is_ok_and(|meta| meta.is_file() && meta.mode() & 0o111 != 0)
-        .then_some(path)
+    ardia_fs::fs_modes::is_runnable_file(&path).then_some(path)
 }
 
 pub fn is_ardia_launcher(path: &Path) -> bool {
