@@ -47,6 +47,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   root test names a file its job doesn't start on. On a scoped PR, `select-root-tests.mjs --plan` and `--run` also add
   every root test whose source names a changed file or one of its folders (`namedPaths`), and every file
   `gpui-invariants.test.mjs` scans (its pub item corpus and AppKit sources) selects that test.
+  A test that lists files another way, such as with `git ls-files "scripts/*.mjs"`, needs a rule in `SCANNED_PATHS`, or in
+  `SCANNED_TEXT` when only files with a certain text can fail it, and a case in the selector's test.
   `scripts/ci/select-root-tests.test.mjs` fails when a root test names or scans a file that doesn't run it or start
   Checks. List a root file a test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
   only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
