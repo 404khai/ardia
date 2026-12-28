@@ -6276,7 +6276,9 @@ test("history changes coalesce before publication and queries decode on workers"
   assert.doesNotMatch(adapter, /data_engine::edit_state\(/);
   assert.match(adapter, /\.update_state\(\|state\|[\s\S]*?merged_state\(/);
   assert.match(adapter, /plan\.add\.chunks\(ENGINE_BATCH\)/);
-  assert.match(adapter, /plan\.remove\.chunks\(ENGINE_BATCH\)/);
+  assert.match(adapter, /let removed = whole_pages\(&plan\.remove\)/);
+  assert.match(adapter, /call\.len\(\) \+ page\.len\(\) <= ENGINE_BATCH/);
+  assert.doesNotMatch(adapter, /remove\)?\.chunks\(/);
   assert.ok(Number(adapter.match(/const ENGINE_BATCH: usize = (\d+)/)?.[1]) <= 128);
   const watcher = read("engine/chromium/src/chrome/browser/ardia/ac_history.cc");
   assert.ok(Number(watcher.match(/constexpr size_t kBatchMax = (\d+)/)?.[1]) <= 256);

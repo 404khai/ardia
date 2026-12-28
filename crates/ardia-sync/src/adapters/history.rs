@@ -21,6 +21,8 @@ use ardia_sync_protocol::tabs::is_web_url;
 
 #[cfg(test)]
 mod before_18490;
+#[cfg(test)]
+mod delete_calls_tests;
 mod extract;
 mod merge;
 #[cfg(test)]
@@ -121,6 +123,17 @@ impl HistoryAdapter {
             return clock();
         }
         ardia_state::store::now_ms()
+    }
+
+    fn install(&self, plan: &ApplyPlan) -> bool {
+        let syncs = |profile: &ProfileId| {
+            let doc = self.cx.doc.lock();
+            let linked = doc.profiles.get(profile.as_str());
+            linked.is_some_and(|link| link.enabled) && doc.types.get("tabs") == Some(&true)
+        };
+        let host = &self.cx.host;
+        host.update_state(|state| (applied_state(state, &self.profile, plan, &syncs), ()))
+            .is_some()
     }
 }
 
@@ -251,32 +264,19 @@ impl Adapter for HistoryAdapter {
                 return false;
             }
         }
-        for batch in plan.remove.chunks(ENGINE_BATCH) {
-            let removed = data_engine::call(
-                &self.cx,
-                &self.profile,
-                "ac_history_delete_urls",
-                json!({ "urls": batch }),
-            );
-            if removed.is_none() {
-                log::warn!("[sync] the engine didn't remove synced history pages");
-                return false;
-            }
+        let removed = whole_pages(&plan.remove).into_iter().all(|urls| {
+            let args = json!({ "urls": urls });
+            data_engine::call(&self.cx, &self.profile, "ac_history_delete_urls", args).is_some()
+        });
+        if !removed {
+            log::warn!("[sync] the engine didn't remove synced history pages");
+            plan.updates.clear();
         }
-        self.cx
-            .host
-            .update_state(|state| {
-                let syncs = |profile: &ProfileId| {
-                    let doc = self.cx.doc.lock();
-                    let linked = doc.profiles.get(profile.as_str());
-                    linked.is_some_and(|link| link.enabled) && doc.types.get("tabs") == Some(&true)
-                };
-                (applied_state(state, &self.profile, &plan, &syncs), ())
-            })
-            .is_some()
+        self.install(&plan) && removed
     }
 }
 
+#[derive(Default)]
 pub struct ApplyPlan {
     pub add: Vec<(String, String, Vec<i64>)>,
     pub remove: Vec<String>,
@@ -304,6 +304,21 @@ fn name_every_address(removed: &mut Vec<String>, records: &ApplyRecords) {
         .collect();
     addresses.extend(others);
     *removed = addresses.into_iter().collect();
+}
+
+fn whole_pages(urls: &[String]) -> Vec<Vec<String>> {
+    let mut pages: IndexMap<Page, Vec<String>> = IndexMap::default();
+    for url in urls {
+        pages.entry(page_key(url)).or_default().push(url.clone());
+    }
+    let mut calls: Vec<Vec<String>> = Vec::new();
+    for page in pages.into_values() {
+        match calls.last_mut() {
+            Some(call) if call.len() + page.len() <= ENGINE_BATCH => call.extend(page),
+            _ => calls.push(page),
+        }
+    }
+    calls
 }
 
 fn leave_out_moved(
@@ -383,12 +398,7 @@ pub fn plan_apply(
     now: i64,
 ) -> Option<ApplyPlan> {
     let since = history_since_ms(now);
-    let mut plan = ApplyPlan {
-        add: Vec::new(),
-        remove: Vec::new(),
-        forget: Vec::new(),
-        updates: IndexMap::new(),
-    };
+    let mut plan = ApplyPlan::default();
     let visited_at = |url: &str| {
         let value = history_value(visible.get(&format!("{HISTORY}{url}")))?;
         Some(value.last_visit())

@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
+use ardia_state::closed::ClosedTab;
 use ardia_state::history::{History, HistoryEntry};
 use ardia_state::sync::ProfileLink;
 use ardia_state::sync_engine::scope::{
@@ -17,8 +18,8 @@ use crate::adapters::CycleContext;
 use crate::adapters::data_engine::fake;
 use crate::adapters::tests_support::MemoryTransport;
 
-const START: i64 = 1_750_000_000_000;
-const STEP: i64 = 600_000;
+pub(super) const START: i64 = 1_750_000_000_000;
+pub(super) const STEP: i64 = 600_000;
 const PAGES: [&str; 2] = ["https://a.example/docs", "https://a.example/docs/"];
 const DEVICES: [&str; 2] = ["AAAA", "BBBB"];
 
@@ -41,15 +42,15 @@ const ACTS: [Act; 8] = [
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum Version {
+pub(super) enum Version {
     Before,
     Now,
 }
 
-struct Device {
+pub(super) struct Device {
     version: Version,
     name: &'static str,
-    cx: CycleContext,
+    pub(super) cx: CycleContext,
     scope: ScopeState,
 }
 
@@ -70,7 +71,7 @@ impl Device {
         }
     }
 
-    fn edit(&self, change: impl Fn(&mut History)) {
+    pub(super) fn edit(&self, change: impl Fn(&mut History)) {
         let profile = ProfileId::default_profile();
         self.cx.host.update_state(|state| {
             let mut next = state.clone();
@@ -83,7 +84,7 @@ impl Device {
         self.cx.view.refresh();
     }
 
-    fn sync(&mut self, transport: &MemoryTransport, at: i64) {
+    pub(super) fn sync(&mut self, transport: &MemoryTransport, at: i64) {
         let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || at);
         let adapter: Box<dyn Adapter> = match self.version {
             Version::Now => Box::new(
@@ -388,19 +389,23 @@ fn the_oldest_of_three_addresses_is_listed_in_whatever_order_they_arrive() {
     }
 }
 
-type Engine = Arc<fake::FakeEngine>;
+pub(super) type Engine = Arc<fake::FakeEngine>;
 
-fn with_a_closed_tab(entries: Vec<HistoryEntry>) -> (Device, Engine) {
+pub(super) fn closed_tab(url: &str) -> ClosedTab {
+    let tab = json!({ "url": url, "profileId": "default" });
+    let closed = json!({ "id": url, "closedAt": START, "tab": tab });
+    serde_json::from_value(closed).unwrap()
+}
+
+pub(super) fn with_closed_tabs(entries: Vec<HistoryEntry>) -> (Device, Engine) {
     let mut device = Device::new("AAAA", Version::Now, Vec::new());
     let profile = ProfileId::default_profile();
     let mut state = BrowserState::default();
     let engine_profile = state.engine_profile(&profile);
+    let closed = entries.iter().map(|entry| closed_tab(&entry.url));
+    Arc::make_mut(&mut state.closed).tabs = closed.collect::<Vec<_>>().into();
     let history = History::from_entries(entries);
     Arc::make_mut(&mut state.history).insert(engine_profile, Arc::new(history));
-    let closed = json!({
-        "id": "c", "closedAt": START, "tab": { "url": PAGES[1], "profileId": "default" }
-    });
-    Arc::make_mut(&mut state.closed).tabs = vec![serde_json::from_value(closed).unwrap()].into();
     let (cx, engine) = fake::context(state, "AAAA");
     let link = ProfileLink {
         sync_id: "default".into(),
@@ -458,7 +463,7 @@ fn only_a_page_that_a_person_deleted_leaves_the_closed_tabs() {
         ),
     ];
     for (what, (docs, value), [visitor, deleter], one_file, closed) in cases {
-        let (mut device, engine) = with_a_closed_tab(vec![docs_at(START)]);
+        let (mut device, engine) = with_closed_tabs(vec![docs_at(START)]);
         let transport = MemoryTransport::default();
         device.sync(&transport, START + STEP);
         let at = START + 3 * STEP;
@@ -481,7 +486,7 @@ fn only_a_page_that_a_person_deleted_leaves_the_closed_tabs() {
 #[test]
 fn a_deleted_page_leaves_the_engine_at_every_address_even_without_the_old_record() {
     for forgets_the_record in [false, true] {
-        let (mut device, engine) = with_a_closed_tab(vec![docs_at(START)]);
+        let (mut device, engine) = with_closed_tabs(vec![docs_at(START)]);
         let transport = MemoryTransport::default();
         device.sync(&transport, START + STEP);
         let (docs, moved) = visits_of(PAGES[0], &[START, START + 2 * STEP]);
