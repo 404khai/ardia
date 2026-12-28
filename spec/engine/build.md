@@ -676,10 +676,12 @@ applied to the tree):
     scripts/agent/locked chromium --release <you>
 
 `extend --check-only` answers in seconds whether `extend` can work, with no tree: it fetches the pinned archive when
-it isn't cached, reads Helium from `--helium` and `--helium-platform`, else the checkouts beside the tree, else a
+it isn't cached, asks googlesource.com whether the tag, or a DEPS checkout it links, holds each file, reads Helium
+from `--helium` and `--helium-platform`, else the checkouts beside the tree, else a
 depth-1 fetch of the pinned commits cached beside the archives, and applies every rule below that needs no tree. It
-exits 0 when every missing file can come from the tag and 3 when one needs a re-pack. A plain `extend` runs the
-same check before it reads the tree.
+exits 0 when every missing file can come from the tag and 3 when one needs a re-pack, so it refuses every file `extend`
+would refuse without comparing it with its tree. A plain `extend` runs the
+step 3 rules before it reads the tree.
 
 `extend` starts from a private copy of the pinned archive (`--archive`, or the one `series-zero-fuzz.py` cached; either
 way the copy's sha256 must be the one `series-bases.tsv` pins) and adds each file the series changes that the archive lacks. It takes a file
@@ -691,7 +693,10 @@ only when:
   `ardia_resources.txt`;
 - **it's Chromium's own file at the tag.** Chromium's repository tracks it as a regular file at the pinned tag's
   commit (resolved on chromium.googlesource.com), which must be the tree's HEAD. The bytes and mode come from that
-  commit, with git replacement refs ignored;
+  commit, with git replacement refs ignored. A file of a DEPS checkout, like
+  `third_party/devtools-frontend/src/...`, counts too: the tag's commit links that checkout's exact revision and its
+  `.gitmodules` names the repository, which must be public (`*.googlesource.com`). Its bytes and mode come from that
+  revision (#18955);
 - **the archive doesn't already hold it** or record it as absent;
 - **the tree agrees:** after step 3, it holds the bytes and mode `extend` worked out.
 
@@ -713,7 +718,9 @@ Contributors without release access can commit the generated `.extensions.tsv` r
 `scripts/engine/series-extensions.tsv`. Each row pins the published archive's SHA-256, Chromium commit, file mode,
 the SHA-256 of Chromium's own file, and path. For that exact archive, the checker verifies the commit against the Chromium pin and runs
 the packer's step 3 exclusions against the pinned Helium repositories. It checks the file mode and Git blob ID
-against the Chromium tag on Gitiles, even for cached files. Missing files come from Chromium's GitHub mirror.
+against the Chromium tag on Gitiles, even for cached files. Missing files come from Chromium's GitHub mirror. A row for
+a file of a DEPS checkout looks the same, with the Chromium commit: the checker follows the tag's link to the checkout's
+revision and takes the file from there.
 A file Helium's `domain_substitution.list` names is then substituted by the same `domsub` pass `extend` runs.
 Extensions cannot replace existing files or paths recorded as absent. Local `--base` and `--tarball` checks use only
 the input supplied. When publishing the extended archives, remove the rows for the superseded archives.
