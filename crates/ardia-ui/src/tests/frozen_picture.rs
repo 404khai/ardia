@@ -19,7 +19,8 @@ fn page_sized(browser: &Browser, cx: &mut TestAppContext) -> Vec<String> {
         window.refresh();
         window.draw(cx).clear(cx);
         let half = f32::from(window.viewport_size().width) / 2. * window.scale_factor();
-        let sprites = window.rendered_scene().polychrome_sprites.iter();
+        let scene = window.rendered_scene().flatten_groups();
+        let sprites = scene.polychrome_sprites.iter();
         let large = sprites.filter(|s| s.bounds.size.width.0 > half);
         let tiles = large.map(|s| (s.tile.texture_id, s.tile.tile_id));
         tiles.map(|tile| format!("{tile:?}")).collect()
