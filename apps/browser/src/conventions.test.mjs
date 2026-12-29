@@ -470,6 +470,7 @@ function countInShell(part, count, depth = 0) {
   return found;
 }
 
+const ENDS_WHAT_KEEPS_RUNNING = "scripts/lib/end-soon.mjs";
 const processExits = ({ code, regexes }) => [...blank(code, regexes).matchAll(/(?<![\w$.])process\s*\.\s*exit\s*\(/g)].length;
 
 const NODE_EVAL = /(?:\bnode|\$\{?\w+\}?)"?(?:[ \t]+-[^\s'"]+)*?[ \t]+(?:-e|--eval|-p|-pe|--print)[ \t]+(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)")/g;
@@ -503,7 +504,7 @@ function houseRules(path, src, lang, parts, add, markers) {
       add("exit-output", path, jsOutputReadAtExit(part.code, part.codeAndStrings));
     }
   }
-  if (!TEST_FILE.test(path)) {
+  if (!TEST_FILE.test(path) && path !== ENDS_WHAT_KEEPS_RUNNING) {
     for (const part of parts) {
       if (part.lang === "js") add("process-exit", path, processExits(part));
       if (part.lang === "shell") for (const text of nodeCodeInShell(part.codeAndStrings)) add("process-exit", path, processExits(scanFile(text, "js", { embedded: true })));
@@ -942,6 +943,7 @@ if (ARGS.includes("--expired")) {
     assert.equal(exits("scripts/hello.mjs", 'process.exitCode = 1;\nprocess.on("exit", done);\nconst text = "process.exit(1)";\nconst matcher = /process.exit(1)/;\nmy.process.exit(1);\n'), 0);
     assert.equal(exits("scripts/hello.mjs", "if (/^a$/.test(b)) process.exit(1);\n"), 1);
     assert.equal(exits("scripts/hello.test.mjs", "process.exit(0);\n"), 0);
+    assert.equal(exits(ENDS_WHAT_KEEPS_RUNNING, "process.exit(0);\n"), 0);
     const shell = (body) => exits("scripts/hello.sh", `${body}\n`);
     for (const body of [
       "node -e 'if (bad) process.exit(1);' <in",
