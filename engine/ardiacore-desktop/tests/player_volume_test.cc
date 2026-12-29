@@ -74,6 +74,7 @@ void Walk(size_t order, size_t length) {
     }
     const Player* expected = Latest(players, [](const Player& player) { return player.playing && *player.volume > 0; });
     if (!expected) expected = Latest(players, [](const Player& player) { return player.playing; });
+    if (!expected) expected = Latest(players, [](const Player& player) { return *player.volume > 0; });
     if (!expected) expected = Latest(players, [](const Player&) { return true; });
     assert(volumes.Heard() == (expected ? expected->volume : std::nullopt));
     const std::optional<int> player = volumes.HeardPlayer();
@@ -82,7 +83,7 @@ void Walk(size_t order, size_t length) {
 }
 
 int main() {
-  constexpr size_t kLength = 5;
+  constexpr size_t kLength = 6;
   size_t orders = 1;
   for (size_t at = 0; at < kLength; ++at) orders *= kPlayers * kEvents;
   for (size_t order = 0; order < orders; ++order) Walk(order, kLength);

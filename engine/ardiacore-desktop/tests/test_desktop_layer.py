@@ -4205,6 +4205,46 @@ void ControlOnlyThePlayerYouHear() {
   heard.reset();
   run({"volume", 0.25});
   assert(told.size() == 4 && child.calls + tab.main.calls == 2 && session.operations == 0);
+
+  session.active = true;
+  for (int audible : {0, 1}) {
+    for (int first : {0, 1}) {
+      for (int stopped : {0, 1}) {
+        ardia::desktop_media::DesktopPlayerVolumes<int> players;
+        for (int id : {0, 1}) players.Note(id, id == audible ? 0.35 : 0.0);
+        players.Start(first, true);
+        players.Start(1 - first, true);
+        assert(players.HeardPlayer() == audible && players.Heard() == 0.35);
+        run({"pause", 0});
+        players.Stop(stopped);
+        assert(players.HeardPlayer() == 1 - stopped);
+        players.Stop(1 - stopped);
+        heard = players.HeardPlayer();
+        assert(heard == audible && players.Heard() == 0.35);
+        told.clear();
+        run({"rate", 1.5});
+        run({"volume", 0.65});
+        assert(told.size() == 4);
+        for (int at : {0, 1}) {
+          assert(told[at].player == audible && told[at].rate == 1.5);
+          assert(told[at + 2].player == audible && told[at + 2].volume == 0.65);
+        }
+        players.Note(told.back().player, *told.back().volume);
+        run({"play", 0});
+        players.Start(1 - first, true);
+        players.Start(first, true);
+        heard = players.HeardPlayer();
+        assert(heard == audible && players.Heard() == 0.65);
+        run({"rate", 1.0});
+        assert(told.size() == 6);
+        for (int at : {4, 5}) {
+          assert(told[at].player == audible && told[at].rate == 1.0);
+        }
+        players.Stop(audible);
+        assert(players.Heard() == 0.0);
+      }
+    }
+  }
 }
 
 int main(int argc, char** argv) {

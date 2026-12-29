@@ -1710,6 +1710,34 @@ const fireMedia = (env, media, type) => {
   env.flushTimers();
 };
 
+test("pausing keeps volume and resume on the audible track alongside a silent track", () => {
+  for (const silentFirst of [false, true]) {
+    for (const startSilentFirst of [false, true]) {
+      const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+      const audio = (volume) => Object.assign(new env.sandbox.HTMLMediaElement(), { tagName: "AUDIO", _connected: true, muted: false, volume, duration: 90 });
+      const a = audio(0.35);
+      const b = audio(0);
+      env.setPageMedia(silentFirst ? [b, a] : [a, b]);
+      for (const track of startSilentFirst ? [b, a] : [a, b]) {
+        track.play();
+        fireMedia(env, track, "playing");
+      }
+      const command = (action, seconds) => env.receive("media", JSON.stringify({ action, seconds }));
+      assert.equal(latestNowPlaying(env).volume, 0.35);
+      command("pause");
+      fireMedia(env, a, "pause");
+      assert.equal(latestNowPlaying(env).volume, 0.35);
+      assert.equal(latestNowPlaying(env).playbackState, "paused");
+      command("volume", 0.65);
+      command("play");
+      fireMedia(env, a, "playing");
+      assert.equal(a.paused, false);
+      assert.equal(a.volume, 0.65);
+      assert.equal(b.volume, 0);
+    }
+  }
+});
+
 const removeMedia = (env, media, event, remaining = []) => {
   media._paused = true;
   if (event === "emptied") Object.assign(media, { currentTime: 0, duration: NaN, readyState: 0 });

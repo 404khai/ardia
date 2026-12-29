@@ -225,8 +225,7 @@ class DesktopPlayerVolumes {
   };
 
   static auto Rank(const Player& player) {
-    return std::tuple(player.playing,
-                      player.playing && !player.silent, player.order);
+    return std::tuple(player.playing, !player.silent, player.order);
   }
 
   auto FindHeard() const {

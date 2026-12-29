@@ -262,6 +262,7 @@
     return (
       all.find((m) => heard.has(m) && isPlaying(m)) ||
       (current && heard.has(current) ? current : null) ||
+      (heardBefore && heardBefore === reportedMedia && heardBefore.paused && !heardBefore.ended && !all.some(playingUnmuted) ? heardBefore : null) ||
       all.find(isPlaying) ||
       heardBefore ||
       current
