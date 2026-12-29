@@ -18,11 +18,13 @@ public final class DownloadCenter: NSObject {
     public var name: String
     public var isPrivate: Bool
     public var startedAt: TimeInterval
+    public var startedDate: Date = .now
     public var received: Int64 = 0
     public var expected: Int64?
     public var phase: Phase = .running
     public var site: String?
     public var finishedAt: TimeInterval?
+    public var finishedDate: Date?
     public var sourceURL: URL?
   }
 
@@ -44,16 +46,19 @@ public final class DownloadCenter: NSObject {
   @ObservationIgnored private let privateRoot: URL?
   @ObservationIgnored private var privateSession = UUID()
   @ObservationIgnored private var cleanup: Task<Void, Never>?
+  @ObservationIgnored private let wallClock: () -> Date
   @ObservationIgnored private let now: () -> TimeInterval
 
   public static let keptFailures = 20
 
   public init(
     directory: URL? = DownloadCenter.standardDirectory(), privateRoot: URL? = DownloadCenter.privateDirectory(),
+    wallClock: @escaping () -> Date = { .now },
     now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
   ) {
     self.directory = directory
     self.privateRoot = privateRoot
+    self.wallClock = wallClock
     self.now = now
     super.init()
     if let privateRoot {
@@ -184,7 +189,7 @@ public final class DownloadCenter: NSObject {
     downloads[ObjectIdentifier(download)] = (id, download, isPrivate)
     let request = download.originalRequest
     let sourceURL = Self.isRepeatable(request) ? Self.retryableURL(request?.url) : nil
-    let item = Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), site: site, sourceURL: sourceURL)
+    let item = Item(id: id, name: DownloadName.fallback, isPrivate: isPrivate, startedAt: now(), startedDate: wallClock(), site: site, sourceURL: sourceURL)
     if let confirm { unconfirmed[id] = (item, confirm) } else { items.append(item) }
     let progress = download.progress
     let throttle = Mutex(DownloadProgressThrottle())
@@ -275,13 +280,16 @@ public final class DownloadCenter: NSObject {
     let isPass = passes.remove(id) != nil
     guard let index = items.firstIndex(where: { $0.id == id }), items[index].phase == .running else { return }
     items[index].phase = phase
+    if case .finished = phase {
+      let finished = now()
+      items[index].finishedAt = finished
+      items[index].finishedDate = wallClock()
+      lastFinishedAt = finished
+    }
     observer?.downloadChanged(items[index])
     switch phase {
     case .finished(let file):
       partialFiles[id] = nil
-      let finished = now()
-      items[index].finishedAt = finished
-      lastFinishedAt = finished
       if isPass { onPass?(file, items[index].isPrivate) }
     case .failed(let reason) where reason != .cancelled:
       if let partial = partialFiles.removeValue(forKey: id) { discardPartial(partial, isPrivate: items[index].isPrivate) }
