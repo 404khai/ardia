@@ -95,6 +95,8 @@ jobs:
           sparse-checkout: |
             version.env
             engine
+            packages/ardiacore/ios
+            packages/core-rs
             scripts/lib
             scripts/release
             crates/ardia-app/resources/Info.plist
@@ -616,6 +618,8 @@ jobs:
             /Cargo.lock
             /rust-toolchain.toml
             /version.env
+            /apps/browser/assets/offline-game/
+            /apps/browser/assets/offline-game-pipeline/
             /.github/actions/rust-env/
             /.github/release/mac-setup.sh
             /.github/release/macos-cargo-copy.sh
@@ -1187,7 +1191,8 @@ jobs:
           . scripts/lib/releases.sh
           dir="dist/$VERSION"
           if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
-          echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
+          suffix=$(mac_arch_suffix)
+          echo "dist=$dir$suffix" >> "$GITHUB_OUTPUT"
       - *mac-zstd
       - &mac-download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
@@ -1225,7 +1230,9 @@ jobs:
           [ "$(plutil -extract ArdiaGpuiCommit raw "$built_app/Contents/Info.plist")" = "$PORT_SHA" ]
           GIT_NO_LAZY_FETCH=1 git cat-file -e "$PORT_SHA^{commit}" 2>/dev/null || git fetch --no-tags --depth 1 --refetch --no-filter origin "$PORT_SHA"
           port_build_matches "$GITHUB_WORKSPACE" "$PORT_SHA" "$DIST/provenance.txt" 0
-          echo "ARDIACORE_FRAMEWORK_ENGINE=$(provenance_line "$DIST/provenance.txt" "engine key")" >> "$GITHUB_ENV"
+          engine_key=$(provenance_line "$DIST/provenance.txt" "engine key")
+          [ -n "$engine_key" ]
+          echo "ARDIACORE_FRAMEWORK_ENGINE=$engine_key" >> "$GITHUB_ENV"
           sparkle_rc=0
           wait "$sparkle_pid" || sparkle_rc=$?
           sparkle_pid=""
@@ -1735,12 +1742,17 @@ jobs:
           sparse-checkout: |
             /.github/actions/ubo/
             /.github/actions/ubo-seed/
+            /apps/browser/assets/offline-game/
+            /apps/browser/assets/offline-game-pipeline/
             /crates/ardia-app/resources/ubo.sh
             /engine/
+            /packages/ardiacore/ios/page_script.js
             /packages/ardiacore/prebuilt-engines.tsv
             /packages/ardiacore/prebuilt-engines-linux.tsv
             /packages/ardiacore/scripts/engine-match.sh
             /packages/ardiacore/scripts/fetch-engine.sh
+            /packages/core-rs/
+            /scripts/lib/cargo-path.sh
             /scripts/lib/git-fetch
             /scripts/linux/fetch-engine.sh
             /scripts/linux/glibc_baseline.py
@@ -1770,7 +1782,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          echo "dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")" >> "$GITHUB_OUTPUT"
+          dir=$(packages/ardiacore/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")
+          [ -n "$dir" ]
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
       - if: steps.seeded.outputs.valid != 'true'
         uses: ./.github/actions/ubo-seed
         with:
@@ -2216,12 +2230,7 @@ jobs:
             /scripts/lib/pid.mjs
             /scripts/verify-packaged-features.mjs
             /scripts/verify-packaged-features-client.c
-      - id: paths
-        run: |
-          . scripts/lib/releases.sh
-          dir="dist/$VERSION"
-          if [ "$DRY_RUN" = true ]; then dir="$dir-rc"; fi
-          echo "dist=$dir$(mac_arch_suffix)" >> "$GITHUB_OUTPUT"
+      - *mac-paths
       - *mac-node-check
       - *mac-node-fallback
       - id: parallel-zip
