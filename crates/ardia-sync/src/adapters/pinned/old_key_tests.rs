@@ -2857,3 +2857,143 @@ fn an_opened_copy_at_the_pins_own_address_closes_with_its_pin() {
         assert!(!b.store.snapshot().tabs.contains_key(&behind), "{place:?}");
     }
 }
+
+fn fall_asleep_on(m: &Mac, url: &str, title: &str) -> TabId {
+    let tab = pinned_tab(m, MAIL);
+    show(m, &tab, url, title);
+    let window = m.store.snapshot().tabs[&tab].window_id.clone();
+    open(m, &window, OTHER);
+    let tabs = vec![tab.clone()];
+    edit(m, Action::SleepTabs { tabs });
+    tab
+}
+
+#[test]
+fn a_sleeping_pin_keeps_its_page_when_somebody_changes_a_pin() {
+    let changes = [None, Some(Change::Renames), Some(Change::GivesAnIcon)];
+    let cases = PLACES.into_iter().flat_map(|p| changes.map(|c| (p, c)));
+    let mut lost = Vec::new();
+    for (place, change) in cases {
+        let (mut macs, _folder) = three_with_a_pin(place, false);
+        let [a, b, c] = &macs;
+        let tab = fall_asleep_on(b, NEWS, "News");
+        settle(&[b, a, c]);
+        settle(&[a, b, c]);
+        match change {
+            Some(change) => make(a, change),
+            None => change_docs(a),
+        }
+        settle(&[a, b, c]);
+        settle(&[a, b, c]);
+        assert!(change.is_none_or(|change| has(b, change)), "{place:?}");
+        restart(&mut macs[1]);
+        let s = macs[1].store.snapshot();
+        if s.tabs[&tab].url != NEWS {
+            lost.push(format!("{place:?} {change:?}: {}", s.tabs[&tab].url));
+        }
+    }
+    assert!(lost.is_empty(), "lost: {lost:#?}");
+}
+
+#[test]
+fn a_sleeping_pin_takes_a_new_address_or_page() {
+    for place in PLACES {
+        let (macs, _folder) = three_with_a_pin(place, false);
+        let [a, b, c] = &macs;
+        let tab = fall_asleep_on(b, NEWS, "News");
+        settle(&[b, a, c]);
+        settle(&[a, b, c]);
+        let on_a = pinned_tab(a, MAIL);
+        if place == PinPlace::Folder {
+            show(a, &on_a, CHANGED, "Changed");
+        } else {
+            let url = Some(CHANGED.into());
+            edit(a, Action::SetPinnedUrl { tab: on_a, url });
+        }
+        settle(&[a, b, c]);
+        assert_eq!(b.store.snapshot().tabs[&tab].url, CHANGED, "{place:?}");
+    }
+}
+
+#[test]
+fn a_sleeping_pin_that_is_moved_into_a_folder_takes_the_page_shared_there() {
+    for place in [PinPlace::Loose, PinPlace::TopApp] {
+        for restarts in [false, true] {
+            let case = format!("{place:?}, restarts {restarts}");
+            let (mut macs, _folder) = three_with_a_pin(place, false);
+            let [a, b, c] = &macs;
+            let tab = fall_asleep_on(b, NEWS, "News");
+            settle(&[b, a, c]);
+            show(a, &pinned_tab(a, MAIL), CHANGED, "Changed");
+            settle(&[a, b, c]);
+            assert_eq!(b.store.snapshot().tabs[&tab].url, NEWS, "{case}");
+            make(a, Change::Moves);
+            a.cycles(1);
+            b.cycles(1);
+            if restarts {
+                let saved = (*b.store.snapshot()).clone();
+                crate::rebase_tests::relaunch(&mut macs[1], saved, "again");
+            }
+            let [a, b, c] = &macs;
+            settle(&[b, a, c]);
+            settle(&[b, a, c]);
+            assert!(has(b, Change::Moves), "{case}");
+            for m in &macs {
+                assert_eq!(page_told(m).0, CHANGED, "{case}: {}", m.name);
+            }
+            let on_c = pinned_tab(c, MAIL);
+            assert_eq!(c.store.snapshot().tabs[&on_c].url, CHANGED, "{case}");
+        }
+    }
+}
+
+#[test]
+fn a_sleeping_pin_that_is_moved_out_of_its_folder_is_back_at_its_own_address() {
+    let (macs, _folder) = three_with_a_pin(PinPlace::Folder, false);
+    let [a, b, c] = &macs;
+    let tab = fall_asleep_on(b, NEWS, "News");
+    settle(&[b, a, c]);
+    assert_eq!(page_told(c).0, NEWS);
+    let tabs = vec![pinned_tab(a, MAIL)];
+    edit(a, Action::DropPinnedRows { tabs, before: None });
+    settle(&[a, b, c]);
+    settle(&[b, a, c]);
+    assert!(b.store.snapshot().tabs[&tab].pin.is_some());
+    for m in [b, c] {
+        let on_m = pinned_tab(m, MAIL);
+        assert_eq!(m.store.snapshot().tabs[&on_m].url, MAIL, "{}", m.name);
+        assert_eq!(page_told(m), (MAIL.into(), "Mail".into()), "{}", m.name);
+    }
+}
+
+#[test]
+fn a_waiting_page_of_a_sleeping_pin_undoes_nothing_after_a_restart() {
+    for place in PLACES {
+        let (mut macs, _folder) = three_with_a_pin(place, false);
+        make(&macs[0], Change::Renames);
+        macs[0].cycles(1);
+        let b = &macs[1];
+        let tab = pinned_tab(b, MAIL);
+        show(b, &tab, NEWS, "News");
+        let window = b.store.snapshot().tabs[&tab].window_id.clone();
+        open(b, &window, OTHER);
+        b.cycles(1);
+        let tabs = vec![tab.clone()];
+        edit(b, Action::SleepTabs { tabs });
+        let saved = (*b.store.snapshot()).clone();
+        crate::rebase_tests::relaunch(&mut macs[1], saved, "again");
+        let [a, b, c] = &macs;
+        assert!(b.store.snapshot().tabs[&tab].page.is_asleep());
+        make(a, Change::GivesAnIcon);
+        a.cycles(1);
+        b.cycles(1);
+        settle(&[a, b, c]);
+        settle(&[a, b, c]);
+        for m in &macs {
+            assert!(has(m, Change::Renames), "{place:?}: {}", m.name);
+            assert!(has(m, Change::GivesAnIcon), "{place:?}: {}", m.name);
+            assert_eq!(page_told(m).1, "News", "{place:?}: {}", m.name);
+        }
+        assert_eq!(b.store.snapshot().tabs[&tab].url, NEWS, "{place:?}");
+    }
+}

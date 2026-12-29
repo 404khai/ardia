@@ -23,10 +23,19 @@ could undo a move that had already arrived in the folder (#19109, #19113). Each 
 it reads the others' files (`ExtractContext::has_pulled`). A new page is decided the second time, and it waits one sync if the
 others have a new folder, place, name or icon. If they've removed the pin, it stays removed, and the page stays open as an
 ordinary tab. A tab in another window stays open as well if somebody has opened it there and it's on another page than the pin's
-own address. A pin removed on this computer closes such a tab as before. A page that waits is kept even if its tab falls asleep
-during that sync. Nothing is remembered for this, so a restart doesn't matter. Two things don't wait: a new own address of a
-loose pin, and the page of a sleeping pin, because applying the other record would replace the saved one. If the other change is
-still on its way, the later one wins. If the sync folder can't be read, the page waits until it can.
+own address. A pin removed on this computer closes such a tab as before. A sleeping pin's page waits like any other, and it's
+kept meanwhile. Nothing is remembered for this, so a restart doesn't matter. Two things don't wait: a new own address of a
+loose pin, and the page of a pin without an open window, because applying the other record would replace the saved one. If the
+other change is still on its way, the later one wins. If the sync folder can't be read, the page waits until it can.
+
+### A sleeping pin keeps its page
+
+A sleeping pin that shows another page than its own address stays on it when a pin changes elsewhere (#19116). It only takes the
+page of its record if that is new (`brings_a_page`): the pin was removed or never here, a loose pin or Top App got another own
+address, or somebody went on in a pin in a folder. A sleeping pin on its own address always follows its record.
+
+A pin that is moved into or out of a folder elsewhere takes the page of its record too. In a folder, the page is part of the
+record. If a pin kept its older page there, that would go out at the next sync, or after a restart, and replace the newer one.
 
 What stays:
 

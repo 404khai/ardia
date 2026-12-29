@@ -804,8 +804,8 @@ pub fn pinned_state(
         if let Some(old) = s.tabs.get(id.as_str()).cloned() {
             let key = old.pin_key().to_owned();
             let home_synced = synced_home(base(&format!("{PIN_HOME_KEY}{key}")).as_ref());
-            let keeps_page =
-                held.has(&old) || ardia_state::actions::keeps_last_page(&s.settings, old.as_ref());
+            let known = held.keeps(&old, base(&format!("{PIN_TAB}{key}")), (&v.g, &v.u));
+            let keeps_page = known || ardia_state::actions::keeps_last_page(&s.settings, &old);
             let tab = tab_mut(&mut s, id).expect("the tab exists");
             tab.pin = if group.is_some() {
                 None

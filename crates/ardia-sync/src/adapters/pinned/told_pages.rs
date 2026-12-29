@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use ardia_state::actions::keeps_last_page;
+use ardia_state::actions::{away_from_home, same_address};
 use ardia_state::sync_engine::IndexMap;
 use ardia_state::sync_engine::title_rest::TITLE_REST_MS;
 use ardia_state::tabs::Tab;
@@ -92,6 +92,24 @@ impl HeldPages {
     pub(super) fn has(&self, tab: &Tab) -> bool {
         self.0.get(tab.id.as_str()) == Some(&tab.url)
     }
+
+    pub(super) fn keeps(
+        &self,
+        tab: &Tab,
+        was: Option<Value>,
+        record: (&Option<String>, &str),
+    ) -> bool {
+        self.has(tab) || away_from_home(tab) && !brings_a_page(was, record)
+    }
+}
+
+fn brings_a_page(was: Option<Value>, (group, url): (&Option<String>, &str)) -> bool {
+    let Some(was) = was.filter(|was| !was.is_null()) else {
+        return true;
+    };
+    let was_in_a_folder = was.get("g").is_some_and(|g| !g.is_null());
+    let known = was.get("u").and_then(Value::as_str);
+    was_in_a_folder != group.is_some() || known.is_none_or(|known| !same_address(known, url))
 }
 
 fn held_slot(prefix: &str, profile: &ProfileId) -> String {
@@ -134,12 +152,6 @@ pub(super) fn hold_told_pages(
         }
     };
     let copies = sent_pages(s, profile, prefix);
-    let slot = held_slot(prefix, profile);
-    let waited = cx.memory.lock().slot::<HeldPages>(&slot).clone();
-    let keeps_its_page = |id: &str| {
-        let tab = s.tabs.get(id);
-        tab.is_some_and(|t| waited.has(t) || !t.page.is_asleep() || keeps_last_page(&s.settings, t))
-    };
     let mut pages = HashMap::new();
     let mut held = HeldPages::default();
     with_told(cx, profile, prefix, |told| {
@@ -152,6 +164,7 @@ pub(super) fn hold_told_pages(
                 continue;
             };
             let shared = page_of(&was);
+            let tab = s.tabs.get(here.0.as_str());
             let group = value.get("g").filter(|g| !g.is_null());
             let moved = group != was.get("g").filter(|g| !g.is_null());
             let home_set = prefix == PIN_TAB && group.is_none() && here.1.url != shared.url;
@@ -164,9 +177,8 @@ pub(super) fn hold_told_pages(
                     value["u"] = Value::String(shared.url);
                     value[title] = Value::String(shared.title);
                 }
-                Next::Goes if !home_set && keeps_its_page(&here.0) && may_be_old(key) => {
-                    let shown = s.tabs.get(here.0.as_str()).map(|t| t.url.clone());
-                    held.0.extend(shown.map(|url| (here.0, url)));
+                Next::Goes if !home_set && tab.is_some() && may_be_old(key) => {
+                    held.0.extend(tab.map(|t| (here.0, t.url.clone())));
                     value["u"] = Value::String(shared.url);
                     value[title] = Value::String(shared.title);
                 }
@@ -179,6 +191,7 @@ pub(super) fn hold_told_pages(
             }
         }
     });
+    let slot = held_slot(prefix, profile);
     *cx.memory.lock().slot::<HeldPages>(&slot) = held;
     Outgoing { prefix, now, pages }
 }
