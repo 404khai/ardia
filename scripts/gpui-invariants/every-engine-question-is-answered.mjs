@@ -18,7 +18,7 @@ function namesPassedOn(text, name, index) {
 }
 
 function asked(source) {
-  const text = withoutComments(source);
+  const text = withoutComments(source, ".cc");
   return [...text.matchAll(/"question",\s*(?:"(\w+)"\s*\)|([A-Za-z_]\w*)\s*\)|([^;]*))/g)].flatMap(({ 1: literal, 2: name, 3: other, index }) => {
     if (literal) return [literal];
     return name ? namesPassedOn(text, name, index) : [unread(other.trim())];

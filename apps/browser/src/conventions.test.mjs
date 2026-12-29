@@ -206,14 +206,30 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
   };
   const code = (closer) => {
     let depth = 0;
+    let lineBreak = false;
     while (i < n) {
       const c = src[i];
       const next = src[i + 1];
+      if (/\s/.test(c)) {
+        if (/[\r\n\u2028\u2029]/.test(c)) lineBreak = true;
+        i++;
+        continue;
+      }
       if (lang !== "css" && c === "/" && next === "/" && (embedded ? /^$|[\s;{}(),]/.test(src[i - 1] ?? "") : src[i - 1] !== ":")) {
         lineComment();
         continue;
       }
-      if (c === "/" && next === "*" && blockComment()) continue;
+      if (c === "/" && next === "*" && blockComment()) {
+        lineBreak ||= /[\r\n\u2028\u2029]/.test(src.slice(comments.at(-1)[0], i));
+        continue;
+      }
+      if (lang === "js" && (c === "+" || c === "-") && next === c) {
+        regexOk ||= lineBreak;
+        lineBreak = false;
+        i += 2;
+        continue;
+      }
+      lineBreak = false;
       if (lang === "kotlin" && src.startsWith('"""', i)) {
         delimited(3, '"""');
         continue;
@@ -268,7 +284,7 @@ function scanSource(src, lang, embedded = false, codeInStrings = true) {
       if (closer && depth === 0 && c === closer) return;
       if (c === "(" || c === "[" || c === "{") depth++;
       else if (c === ")" || c === "]" || c === "}") depth--;
-      if (!/\s/.test(c)) regexOk = !(c === ")" || c === "]" || c === "}" || (c === ">" && src[i - 1] !== "="));
+      regexOk = !(c === ")" || c === "]" || c === "}" || (c === ">" && src[i - 1] !== "="));
       i++;
     }
   };
@@ -473,14 +489,24 @@ function countInShell(part, count, depth = 0) {
 const ENDS_WHAT_KEEPS_RUNNING = "scripts/lib/end-soon.mjs";
 const processExits = ({ code, regexes }) => [...blank(code, regexes).matchAll(/(?<![\w$.])process\s*\.\s*exit\s*\(/g)].length;
 
-const NODE_EVAL = /(?:\bnode|\$\{?\w+\}?)"?(?:[ \t]+-[^\s'"]+)*?[ \t]+(?:-e|--eval|-p|-pe|--print)[ \t]+(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)")/g;
-const NODE_HEREDOC = /\bnode\b[^\n]*<<-?[ \t]*(["']?)(\w+)\1[^\n]*\n([\s\S]*?)\n[ \t]*\2\b/g;
+const NODE_EVAL = /(?:\bnode|\$\{?\w+\}?)"?(?:[ \t]+(?:--input-type[ \t]+(?!-)[^\s;&|]+|-[^\s'"]+))*?[ \t]+(?:-e|--eval|-p|-pe|--print)(?:[ \t]+|=)(?:'([^']*)'|"((?:\\[\s\S]|[^"\\])*)")/g;
 
-function nodeCodeInShell(text) {
-  return [
-    ...[...text.matchAll(NODE_EVAL)].map(([, plain, quoted]) => plain ?? quoted.replace(/\\(["$`\\])/g, "$1")),
-    ...[...text.matchAll(NODE_HEREDOC)].map((match) => match[3]),
-  ];
+function* nodeCodeInShell({ code, codeAndStrings, strings }, depth = 0) {
+  const nested = [];
+  for (const { kind, redirect, start, end } of strings) {
+    if (kind !== "heredoc") continue;
+    const line = code.slice(code.lastIndexOf("\n", redirect) + 1, redirect);
+    const prefix = line.slice(1 + Math.max(line.lastIndexOf(";"), line.lastIndexOf("&"), line.lastIndexOf("|")));
+    const command = codeAndStrings.slice(redirect - prefix.length, redirect);
+    const body = codeAndStrings.slice(start, end);
+    if (/\bnode\b/.test(command)) yield body;
+    else if (depth < 4 && /\b(?:ba|da|k|z)?sh\b/.test(command)) {
+      nested.push([start, end]);
+      yield* nodeCodeInShell(scanFile(body, "shell", { embedded: true }).parts[0], depth + 1);
+    }
+  }
+  const joined = blank(codeAndStrings, nested).replace(/\\\r?\n/g, (pair, at) => code[at] === "\\" ? "" : pair);
+  for (const [, plain, quoted] of joined.matchAll(NODE_EVAL)) yield plain ?? quoted.replace(/\\\r?\n/g, "").replace(/\\(["$`\\])/g, "$1");
 }
 
 function houseRules(path, src, lang, parts, add, markers) {
@@ -507,7 +533,7 @@ function houseRules(path, src, lang, parts, add, markers) {
   if (!TEST_FILE.test(path) && path !== ENDS_WHAT_KEEPS_RUNNING) {
     for (const part of parts) {
       if (part.lang === "js") add("process-exit", path, processExits(part));
-      if (part.lang === "shell") for (const text of nodeCodeInShell(part.codeAndStrings)) add("process-exit", path, processExits(scanFile(text, "js", { embedded: true })));
+      if (part.lang === "shell") for (const text of nodeCodeInShell(part)) add("process-exit", path, processExits(scanFile(text, "js", { embedded: true })));
     }
   }
   for (const part of parts) {
@@ -935,6 +961,64 @@ if (ARGS.includes("--expired")) {
     assert.equal(early('await once(other, "exit");\n  await finished(child);'), 0);
     assert.equal(early('await once(child, "exit");', "scripts/ci/hello.test.mjs", "() => armed()"), 0);
     assert.equal(early('await once(child, "exit");', "scripts/ci/hello.mjs"), 0);
+  });
+  test("division after a postfix update leaves later process exits visible", () => {
+    const exits = (body) => violationsOf("scripts/hello.mjs", body)["process-exit"] ?? 0;
+    for (const value of ["n++", "n--", "a[i] ++", "obj.n--"]) {
+      assert.equal(exits(value + " / 2; process.exit(1);"), 1, value);
+    }
+    assert.equal(exits("n++ + /process.exit(1)/.test(s);"), 0);
+    assert.equal(exits("++n; --n; const r = /process.exit(1)/;"), 0);
+  });
+  test("an update after a line break can start with a regex operand", () => {
+    for (const gap of ["\n", "\r\n", "\u2028", "\u2029", " /*\n*/ "]) {
+      for (const op of ["++", "--"]) {
+        const code = "let n = 1; n" + gap + op + "/process.exit(1)/.lastIndex;";
+        assert.equal(violationsOf("scripts/hello.mjs", code)["process-exit"] ?? 0, 0, code);
+      }
+    }
+  });
+  test("single-quoted Node programs keep escaped newlines", () => {
+    assert.equal(violationsOf("scripts/hello.sh", "node -e '// note \\\nprocess.exit(1)'")["process-exit"], 1);
+  });
+  test("shell heredocs can contain Node commands with their own heredocs", () => {
+    const program = "node -e 'process.exit(1)'\nnode <<JS\nprocess.exit(1)\nJS\n";
+    assert.equal(violationsOf("scripts/hello.sh", "bash <<'BASH'\n" + program + "BASH\n")["process-exit"], 2);
+  });
+  test("continued Node eval commands in shell heredocs count exactly once", () => {
+    const exits = (body) => violationsOf("scripts/hello.sh", "bash <<'BASH'\n" + body + "\nBASH\n")["process-exit"] ?? 0;
+    const continued = "node \\\n  -e 'process.exit(1)'";
+    assert.equal(exits(continued), 1);
+    assert.equal(exits("node -e 'process.exit(1)'\n" + continued), 2);
+    assert.equal(exits("sh <<'SH'\n" + continued + "\nSH"), 1);
+    assert.equal(exits("node -e '// note \\\nprocess.exit(1)'"), 1);
+    assert.equal(exits("# node -e 'process.exit(1)'"), 0);
+  });
+  test("Node heredocs accept shell word punctuation and quoted option separators", () => {
+    for (const word of ["END+JS", "END:JS", "END/JS", "JS"]) {
+      const body = "node --title='a;b&c|d' <<" + word + "\nprocess.exit(1);\n" + word + "\n";
+      assert.equal(violationsOf("scripts/hello.sh", body)["process-exit"], 1, body);
+    }
+  });
+  test("Node eval options and continued commands expose their script to the exit check", () => {
+    const exits = (body) => violationsOf("scripts/hello.sh", body)["process-exit"] ?? 0;
+    for (const command of ["node --eval=", "node --input-type module -e ", "node \\\n  -e ", "node --input-type commonjs \\\n --eval="]) {
+      assert.equal(exits(command + "'process.exit(1)'"), 1, command);
+      assert.equal(exits(command + "'console.log(\"process.exit(1)\")'"), 0, command);
+    }
+    assert.equal(exits("node file.js -e 'process.exit(1)'"), 0);
+    assert.equal(exits("node\n-e 'process.exit(1)'"), 0);
+  });
+  test("Node heredocs end only on their full delimiter line", () => {
+    const exits = (body) => violationsOf("scripts/hello.sh", body)["process-exit"] ?? 0;
+    for (const header of ["<<'END-JS'", "<<END-JS", '<<"END-JS"']) {
+      assert.equal(exits("node " + header + "\nprocess.exit(1);\nEND-JS\n"), 1, header);
+    }
+    assert.equal(exits("node <<'JS'\nJS.toString();\nprocess.exit(1);\nJS\n"), 1);
+    assert.equal(exits("node <<-JS\n\tJS.extra();\n\tprocess.exit(1);\n\tJS\n"), 1);
+    assert.equal(exits("node <<JS\nJS\nprintf 'process.exit(1)'\nJS\n"), 0);
+    assert.equal(exits("cat <<'END-JS'\nprocess.exit(1);\nEND-JS\n"), 0);
+    assert.equal(exits("node -v; cat <<JS\nprocess.exit(1);\nJS\n"), 0);
   });
   test("process.exit counts outside tests, since it can freeze Node 24 for good (#19083)", () => {
     const exits = (path, body) => violationsOf(path, body)["process-exit"] ?? 0;

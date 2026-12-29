@@ -14,7 +14,7 @@ import appThreadTests from "./gpui-app-thread-tests.json" with { type: "json" };
 import "./lib/scratch-git.mjs";
 import {
   app, block, counted, engine, files, functionBody, maskLiterals, matches, production, quoted,
-  read, readCache, root, rust, rustFnQualifiers, rustFns, state, sync, telemetry, testModule, ui, wallClock, webkit,
+  read, readCache, readCode, root, rust, rustFnQualifiers, rustFns, state, sync, telemetry, testModule, ui, wallClock, webkit,
   withoutComments,
 } from "./lib/gpui-source.mjs";
 import { checkRustStructure, closingBrace, outOfLineTestRoots, overOnMain, structBodyStart, topLevelArgs } from "./lib/rust-structure.mjs";
@@ -332,9 +332,9 @@ test("cargo test on a developer's machine optimizes the workspace as much as CI 
 
 test("Linux and Windows tab PiP can reach a player without a media session", () => {
   for (const host of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_app_host.cc", "scripts/windows/engine/src/ardia/win/tab_calls.cc"]) {
-    assert.match(withoutComments(read(host)), /ardia::desktop::DispatchDesktopTabOp\(/, host);
+    assert.match(readCode(host), /ardia::desktop::DispatchDesktopTabOp\(/, host);
   }
-  const desktop = withoutComments(read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc"));
+  const desktop = readCode("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc");
   const enter = block(desktop, /if \(op == "enterPip"\) \{([\s\S]*?)\n  \}/, "desktop enterPip");
   assert.match(enter, /ArdiaMainFrameHandlesEnterPictureInPicture\(contents\)[\s\S]*?session->EnterPictureInPicture\(\);/);
   assert.match(enter, /else if \(RequestPlayerPictureInPicture\(contents\)\)/);
@@ -349,7 +349,7 @@ test("every engine mute names Ardia as its reason, so Chromium keeps it across r
   assert.ok(sources.length > 100, "cannot read the engine sources");
   const muting = [];
   for (const path of sources) {
-    const code = withoutComments(read(path));
+    const code = readCode(path);
     assert.doesNotMatch(code, /(?:->|\.)SetAudioMuted\(/, `${path}: an untagged mute is undone by the next reload; call SetTabAudioMuted with TabMutedReason::kAudioIndicator`);
     for (const call of code.matchAll(/\bSetTabAudioMuted\(([^;]*)\);/g)) {
       assert.match(call[1], /TabMutedReason::kAudioIndicator/, path);
@@ -753,8 +753,8 @@ test("the pinned tab PiP badge raises its own window without activating the tab"
   assert.match(badge, /on_mouse_down\(MouseButton::Left,[^;]*?stop_propagation\(\)/);
   assert.match(badge, /on_click\([\s\S]*?stop_propagation\(\);[\s\S]*?HostCommand::EnterPip\(/);
   assert.match(production(read(`${app}/coordinator/host_commands.rs`)), /HostCommand::EnterPip\(tab\) => self\.enter_pip\(tab\)[\s\S]*?engine\.enter_pip\(engine_tab,/);
-  assert.match(withoutComments(read("crates/ardia-engine/src/macos/bridge.mm")), /@"enterPip"\]\) \{\s*if \(\[\[ACPiPSource existingForTab:tab\] raisePictureInPicture\]\)/);
-  const desktop = withoutComments(read("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc"));
+  assert.match(readCode("crates/ardia-engine/src/macos/bridge.mm"), /@"enterPip"\]\) \{\s*if \(\[\[ACPiPSource existingForTab:tab\] raisePictureInPicture\]\)/);
+  const desktop = readCode("engine/ardiacore-desktop/src/ardia/desktop/ac_desktop_tab_calls.cc");
   assert.match(desktop, /if \(already_open\) \{\s*RaisePictureInPicture\(contents, manager\);/);
   assert.match(block(desktop, /void RaisePictureInPicture\([^{]+\{([\s\S]*?)\n\}/, "raise PiP"), /manager->GetWebContents\(\) != contents[\s\S]*?window->Activate\(\);/);
 });
@@ -784,7 +784,7 @@ test("every macOS glass view is built with adaptive appearance off", () => {
 test("an open popover and a drawn frame reuse what macOS said about the screens until it says they changed (#15267)", () => {
   const gpui = "third_party/gpui";
   const popovers = "crates/ardia-app/swift/popovers/Popovers.swift";
-  const code = (path) => path.endsWith(".rs") ? maskLiterals(production(read(path))) : withoutComments(read(path));
+  const code = (path) => path.endsWith(".rs") ? maskLiterals(production(read(path))) : readCode(path);
   const sources = ["crates", gpui].flatMap((dir) => files(dir, (path) => /\.(?:rs|swift|mm|m)$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path)));
   assert.deepEqual(sources.filter((path) => /\bvisibleFrame\b/.test(code(path))), [
     "crates/ardia-app/src/acted_full_screen/macos.rs",
@@ -828,9 +828,9 @@ function rawEngineGlass(code) {
 test("every engine NSGlassEffectView is built by NewGlassView with adaptive appearance off (#12023)", () => {
   const sources = files("engine", (path) => /\.(?:mm|m|h|cc|swift|patch)$/.test(path));
   assert.ok(sources.length > 500, "cannot read the engine sources");
-  const offenders = sources.flatMap((path) => rawEngineGlass(withoutComments(read(path))).map((line) => `${path}: ${line}`));
+  const offenders = sources.flatMap((path) => rawEngineGlass(readCode(path)).map((line) => `${path}: ${line}`));
   assert.deepEqual(offenders, [], "build engine glass with NewGlassView in ac_pip_glass_controls_mac.mm so adaptive appearance is off; a re-pinned PiP overlay re-dirties layout 475 times in-pass across 8 switches with it on, 5 with it off");
-  const controls = withoutComments(read("engine/chromium/src/chrome/browser/ardia/pip/ac_pip_glass_controls_mac.mm"));
+  const controls = readCode("engine/chromium/src/chrome/browser/ardia/pip/ac_pip_glass_controls_mac.mm");
   assert.match(controls, /\bconstexpr NSInteger kAdaptiveAppearanceOff = 1;/);
   assert.match(controls, /\bvoid DisableAdaptiveAppearance\(NSView\* view\) \{\s*SEL setter = NSSelectorFromString\(@"set_adaptiveAppearance:"\);\s*if \(\[view respondsToSelector:setter\]\) \{[^}]*objc_msgSend\)\(\s*view, setter, kAdaptiveAppearanceOff\);/);
   assert.match(controls, /\bNSView\* NewGlassView\(NSRect frame\) \{[^}]*\bDisableAdaptiveAppearance\(view\);\s*return view;\s*\}/);
@@ -2466,7 +2466,7 @@ test("state_download forwards Chromium's last interrupt reason to the failure al
 });
 
 const engineServiceArguments = () => {
-  const sources = files("engine/chromium/src/chrome/browser/ardia", (path) => /\.(?:cc|h)$/.test(path)).map((path) => withoutComments(read(path)));
+  const sources = files("engine/chromium/src/chrome/browser/ardia", (path) => /\.(?:cc|h)$/.test(path)).map((path) => readCode(path));
   const bodyAt = (code, start) => code.slice(start, code.indexOf("\n}", start));
   const helpers = new Map();
   for (const code of sources) {
@@ -2535,7 +2535,7 @@ test("the app and the engine use the same names for every address and card field
   const engine = "engine/chromium/src/chrome/browser/ardia";
   const names = (code, pattern) => new Set(Array.from(code.matchAll(pattern), (found) => found[1]));
   const body = (path, start) => {
-    const code = withoutComments(read(path));
+    const code = readCode(path);
     const at = code.indexOf(start);
     assert.ok(at >= 0, `${path} has no ${start}`);
     return code.slice(at, code.indexOf("\n}", at));
@@ -3524,7 +3524,7 @@ function unsafeLaunches(source) {
       .map(([, single, double, plain]) => single ?? double ?? plain);
     if (!hiddenOpen(args)) violations.add(lineAt(command.index));
   }
-  const scripted = withoutComments(code);
+  const scripted = withoutComments(code, ".js");
   const calls = /\b(?:execFile(?:Sync)?|spawn(?:Sync)?)\s*\(\s*(["'])(?:\/usr\/bin\/)?open\1\s*,/g;
   for (const call of scripted.matchAll(calls)) {
     const argv = /^\s*\[((?:[^[\]"']|"(?:(?:\\.)|[^"\\])*"|'(?:(?:\\.)|[^'\\])*')*)\]/.exec(scripted.slice(call.index + call[0].length))?.[1];
@@ -4509,12 +4509,12 @@ test("Little Ardia refreshes pending web modals on desktop host reveal", () => {
     "scripts/windows/engine/src/ardia/win/host_visibility.cc",
   ];
   for (const path of hosts) {
-    const note = hostBody(withoutComments(read(path)), /void NoteTabShownByHost\([^)]*\) \{/);
+    const note = hostBody(readCode(path), /void NoteTabShownByHost\([^)]*\) \{/);
     assert.match(note, /if \(shown\) \{\s*ardia::RefreshWebModalDialogs\(contents\);/, path);
   }
   const tab = hostBody(read(`${core}/ac_modal_dialog_host.mm`), /ACTabDialogHost::GetHostView\(\) const \{/);
   assert.match(tab, /host->GetHostView\(\)/, "tab dialogs use the window's synchronized widget level");
-  const dialogs = withoutComments(read(`${core}/ac_window_host_dialogs.mm`));
+  const dialogs = readCode(`${core}/ac_window_host_dialogs.mm`);
   const level = hostBody(dialogs, /WindowHost::GetZOrderLevel\(\) const \{/);
   assert.match(level, /NSFloatingWindowLevel\s*\? ui::ZOrderLevel::kFloatingWindow\s*: ui::ZOrderLevel::kNormal/);
   const view = hostBody(dialogs, /WindowHost::GetHostView\(\) const \{/);
@@ -4522,7 +4522,7 @@ test("Little Ardia refreshes pending web modals on desktop host reveal", () => {
   const browser = hostBody(read(`${core}/ac_browser_window.mm`), /ACBrowserWindow::GetZOrderLevel\(\) const \{/);
   assert.match(browser, /host_->GetZOrderLevel\(\)/, "floating browser windows cannot always report kNormal");
   for (const path of ["engine/ardiacore-linux/src/ardia/linux/ac_linux_host.cc", "scripts/windows/engine/src/ardia/win/webui/webui_host_view.cc"]) {
-    const attach = hostBody(withoutComments(read(path)), /void ShellHostView::ReattachViewports\(\) \{/);
+    const attach = hostBody(readCode(path), /void ShellHostView::ReattachViewports\(\) \{/);
     assert.match(attach, /page->SetWebContents\(contents\);\s*ardia::RefreshWebModalDialogs\(contents\);/, path);
   }
   const companion = read("engine/patches/chromium-linux-companion-browsers.patch");
@@ -4561,7 +4561,7 @@ const guardsBefore = (body, value, parts, before, joinedBy = "&&") => {
 };
 
 function extensionTabHomeBreaks(sources) {
-  const code = Object.fromEntries(Object.entries(sources).map(([os, text]) => [os, withoutComments(text).replace(/\s+/g, " ")]));
+  const code = Object.fromEntries(Object.entries(sources).map(([os, text]) => [os, withoutComments(text, ".cc").replace(/\s+/g, " ")]));
   const linuxCreate = hostBody(code.linux, /\bvoid CreateTab\(base::DictValue args, uint64_t parent, AppReply reply\) \{/);
   const linuxAdopt = linuxCreate.slice(linuxCreate.indexOf("content::WebContents* offered = FindOffered(adopt);"), linuxCreate.indexOf("core_.EraseOffer(*adopt_id);"));
   const linuxStays = hostBody(code.linux, /\bbool StaysWhereOpened\(content::WebContents\* contents, uint64_t parent\) \{/);
@@ -4644,7 +4644,7 @@ const waylandClient = "third_party/gpui/gpui_linux/src/linux/wayland/client.rs";
 test("Wayland external links forward the launch token to the routed surface", () => {
   const linux = "engine/ardiacore-linux/src/ardia/linux";
   const fn = (path, name) => rustFns(production(read(path))).find((item) => item.name === name)?.body ?? "";
-  const launch = withoutComments(read(`${linux}/ac_linux_launch_urls.cc`));
+  const launch = readCode(`${linux}/ac_linux_launch_urls.cc`);
   assert.match(launch, /LinkActivation\([\s\S]*kXdgActivationTokenSwitch[\s\S]*kDesktopStartupIdSwitch[\s\S]*Pending\(\)\.Add\(launch.urls, std::move\(activation\)\)/);
   assert.match(read(`${linux}/ac_linux_app_host.cc`), /payload\.Set\("activationToken", std::move\(batch.activation.token\)\)/);
   assert.match(read(`${linux}/ac_linux_hand_off.cc`), /LinksRequest\(1, plan\.takeable\.urls, launch\.activation\)/);
@@ -6224,7 +6224,7 @@ test("desktop restart follows the shared target and has no private launchers", (
 });
 
 test("large engine library replies build and serialize away from the UI thread", () => {
-  const engine = (name) => withoutComments(read(`engine/chromium/src/chrome/browser/ardia/ac_${name}.cc`));
+  const engine = (name) => readCode(`engine/chromium/src/chrome/browser/ardia/ac_${name}.cc`);
   const query = block(engine("history"), /AC_PROFILE_CALL\(ac_history_query\) \{([\s\S]*?)\n\}/, "history query");
   assert.match(query, /BuildAndSend\(base::BindOnce\(&ardia::HistoryEntries,/);
   assert.doesNotMatch(query, /\b(?:for|while)\s*\(|\.Send\(|WriteJson|ToJSON/);
@@ -6718,8 +6718,8 @@ function lastCallArgument(code, open) {
   return args.map((arg) => arg.trim()).filter(Boolean).at(-1) ?? "";
 }
 
-function blockingWindowAnimations(text) {
-  const code = withoutComments(text);
+function blockingWindowAnimations(text, path) {
+  const code = withoutComments(text, path);
   const found = [];
   const lineOf = (index) => code.slice(0, index).split("\n").length;
   for (const match of code.matchAll(/\banimate:\s*(?:YES|true|Bool::YES)\b/g)) found.push(lineOf(match.index));
@@ -6732,7 +6732,7 @@ function blockingWindowAnimations(text) {
 test("no window frame change runs AppKit's blocking animation loop on the main thread", () => {
   const sources = execFileSync("git", ["ls-files", "-z", "--", "*.rs", "*.m", "*.mm"], { cwd: root, encoding: "utf8" })
     .split("\0").filter((path) => path && !path.startsWith("third_party/") && existsSync(join(root, path)));
-  const offenders = sources.flatMap((path) => blockingWindowAnimations(read(path)).map((line) => `${path}:${line}`));
+  const offenders = sources.flatMap((path) => blockingWindowAnimations(read(path), path).map((line) => `${path}:${line}`));
   assert.deepEqual(offenders, [], "setFrame:display:animate:YES spins NSMoveHelper's nested run loop and blocks every frame until it ends; move windows with animate:NO and drive motion from the frame clock");
 });
 
@@ -6749,12 +6749,12 @@ test("the blocking animation rule rejects animated frame changes in both languag
 });
 
 test("a save dialog whose window closes asks again, and no popover covers a dialog (#14015)", () => {
-  const bridge = withoutComments(read("crates/ardia-engine/src/macos/bridge.mm"));
+  const bridge = readCode("crates/ardia-engine/src/macos/bridge.mm");
   const panels = bridge.slice(bridge.indexOf("int gOwnPanels"), bridge.lastIndexOf("namespace guard {"));
   assert.match(panels, /if \(!Answered\(panel, window, &response\)\)\s*return kept_panels::Begin\(panel, window, handler, PanelDesk\(\),/);
   assert.equal(panels.match(/\boriginal\(panel, sheet,/g)?.length, 1, "AppKit's sheet call runs only inside kept_panels::Begin");
   assert.match(panels, /Desk PanelDesk\(\)[\s\S]*in \[\[Windows\(\) liveObjects\] arrayByAddingObjectsFromArray:\[ABPopupWindow coreWindows\]\]\)[\s\S]*core\.activeProfile\)\s*return kept_panels::Session\{ProfileIdent\(core\.activeProfile\), bool\(core\.activeProfile\.offTheRecord\)\};[\s\S]*return kept_panels::Session\{\};/, "each window, page popups included, names its session, and an unknown one stays unknown");
-  const kept = withoutComments(read("crates/ardia-engine/src/macos/sheets/kept_panels.mm"));
+  const kept = readCode("crates/ardia-engine/src/macos/sheets/kept_panels.mm");
   assert.match(kept, /if \(!MayAskAgain\(question\.session, desk\)\) return;/, "a private dialog never outlives its session or reopens outside it");
   assert.equal(kept.match(/beginWithCompletionHandler:/g)?.length, 1, "a dialog stands alone only through StandAlone");
   assert.match(kept, /void StandAlone\([\s\S]*if \(question\.session\.isPrivate\)\s*sessionWatch = [\s\S]*NSWindowWillCloseNotification[\s\S]*beginWithCompletionHandler:/, "a private dialog that stands alone leaves with its session");
@@ -6764,10 +6764,10 @@ test("a save dialog whose window closes asks again, and no popover covers a dial
 });
 
 test("opening or closing a sheet never spins AppKit's slide animation on the main thread", () => {
-  const bridge = withoutComments(read("crates/ardia-engine/src/macos/bridge.mm"));
+  const bridge = readCode("crates/ardia-engine/src/macos/bridge.mm");
   const install = bridge.slice(bridge.indexOf('extern "C" ArdiaBridgeStatus ardia_bridge_install(const ArdiaBridgeHost *host) {'));
   assert.match(install.slice(0, install.indexOf("\n}\n")), /instant_sheets::Install\(\);/, "ardia_bridge_install skips NSSheetMoveHelper's slide animation, a nested run loop that held the main thread ~270-650ms on every file panel and alert sheet open and close");
-  const hook = withoutComments(read("crates/ardia-engine/src/macos/sheets/instant_sheets.mm"));
+  const hook = readCode("crates/ardia-engine/src/macos/sheets/instant_sheets.mm");
   assert.match(hook, /NSClassFromString\(@"NSSheetMoveHelper"\)/);
   assert.match(hook, /@selector\(shouldSkipAnimation\)/);
   assert.match(withoutComments(read("crates/ardia-engine/build.rs")), /\.files\(&sheets_sources\)/, "build.rs compiles src/macos/sheets into the bridge");
@@ -7545,7 +7545,7 @@ test("a scroll that acts on Command decides when it begins (#16960)", () => {
     },
   };
   const sources = files("crates", (path) => /\.(rs|mm|m)$/.test(path) && !/(?:^|\/)[^/]*tests?\.rs$/.test(path));
-  const found = sources.filter((path) => phasedCommandScrolls(path, path.endsWith(".rs") ? production(read(path)) : withoutComments(read(path))));
+  const found = sources.filter((path) => phasedCommandScrolls(path, path.endsWith(".rs") ? production(read(path)) : readCode(path)));
   assert.deepEqual(found, Object.keys(latches).sort(), "a new handler that reads scroll phases and the Command key must latch Command when the scroll begins (WheelZoom::zooms, StartsScrollZoom) and be listed here");
   for (const check of Object.values(latches)) check();
 });
