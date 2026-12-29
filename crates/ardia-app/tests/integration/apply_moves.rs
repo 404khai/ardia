@@ -65,6 +65,154 @@ fn out_of_group(pinned: bool, nested: bool) {
     assert_eq!(order(), [kept, moving, next]);
 }
 
+fn nested(h: &Harness, tabs: &[TabId], pinned: bool, depth: usize) -> ardia_state::GroupId {
+    let kept = h.open(&h.window(), "https://kept.example/");
+    let group = |tabs| {
+        h.act(Action::GroupTabs {
+            tabs,
+            name: String::new(),
+            pinned,
+        })
+        .group
+        .expect("group")
+    };
+    let root = group([tabs, &[kept]].concat());
+    for _ in 0..depth {
+        group(tabs.to_vec());
+    }
+    let state = h.state();
+    let inner = state.group_of(tabs[0].as_str()).expect("nested member");
+    assert_eq!(
+        ardia_state::groups::depth(&state.groups, inner.id.as_str()),
+        depth
+    );
+    root
+}
+
+fn regroup(source: bool, pinned: bool, count: usize, depth: usize) {
+    let h = harness();
+    let tabs: Vec<_> = (0..count)
+        .map(|i| h.open(&h.window(), &format!("https://page.example/{i}")))
+        .collect();
+    let root = nested(&h, &tabs, source, depth);
+    let ids: Vec<_> = tabs.iter().map(TabId::as_str).collect();
+    let answer = h
+        .app
+        .answer_control(
+            "apply",
+            &json!({"ops": [{"op": "group.create", "tabs": ids, "pinned": pinned}]}),
+        )
+        .expect("apply answers");
+    h.pump();
+    assert_eq!(
+        answer["ok"], true,
+        "{source} -> {pinned}, depth {depth}: {answer}"
+    );
+    assert_eq!(answer["applied"], 1);
+    let state = h.state();
+    let group = state.group_of(tabs[0].as_str()).expect("new group");
+    assert_eq!(answer["results"][0]["group"], group.id.as_str());
+    assert_eq!(answer["results"][0]["tabs"], json!(ids));
+    assert_eq!(group.parent_id, None);
+    assert_eq!(group.pinned, pinned);
+    assert_eq!(group.tab_ids, tabs, "{source} -> {pinned}, depth {depth}");
+    assert_eq!(state.groups[&root].tab_ids.len(), 1);
+    if source == pinned {
+        let mut block = tabs;
+        block.extend_from_slice(&state.groups[&root].tab_ids);
+        let order = &state.windows[&group.window_id].tab_ids;
+        assert!(order.windows(block.len()).any(|ids| ids == block));
+    }
+    assert_eq!(state.groups.len(), 2);
+}
+
+#[test]
+fn group_create_takes_a_nested_pin_to_the_top_level() {
+    regroup(true, true, 1, 1);
+}
+
+#[test]
+fn group_create_leaves_every_ancestor_in_either_section() {
+    for source in [false, true] {
+        for pinned in [false, true] {
+            regroup(source, pinned, 2, 3);
+        }
+    }
+    regroup(true, false, 2, ardia_state::groups::MAX_GROUP_DEPTH);
+}
+
+#[test]
+fn unpin_leaves_every_pinned_ancestor() {
+    let h = harness();
+    let tab = h.open(&h.window(), "https://page.example/");
+    let root = nested(&h, std::slice::from_ref(&tab), true, 2);
+    let sibling = h.open(&h.window(), "https://sibling.example/");
+    h.act(Action::AddToGroup {
+        group: root.clone(),
+        tabs: vec![sibling.clone()],
+    });
+    let answer = h
+        .app
+        .answer_control(
+            "apply",
+            &json!({"ops": [{"op": "tab.unpin", "tabs": [tab.as_str(), sibling.as_str()]}]}),
+        )
+        .expect("apply answers");
+    h.pump();
+    assert_eq!(answer["ok"], true, "{answer}");
+    let state = h.state();
+    for id in [tab, sibling] {
+        assert!(state.group_of(id.as_str()).is_none());
+        assert!(!state.in_pinned_container(id.as_str()));
+    }
+    assert_eq!(state.groups[&root].tab_ids.len(), 1);
+}
+
+#[test]
+fn move_into_an_ancestor_stops_at_that_folder() {
+    let h = harness();
+    let a = h.open(&h.window(), "https://a.example/");
+    let b = h.open(&h.window(), "https://b.example/");
+    let keep = h.open(&h.window(), "https://child.example/");
+    let root = nested(&h, &[a.clone(), b.clone(), keep.clone()], true, 3);
+    let tabs = [a.as_str(), b.as_str()];
+    let answer = h
+        .app
+        .answer_control(
+            "apply",
+            &json!({"ops": [{"op": "tab.move", "tabs": tabs, "group": root.as_str()}]}),
+        )
+        .expect("apply answers");
+    h.pump();
+    assert_eq!(answer["ok"], true, "{answer}");
+    let state = h.state();
+    for tab in tabs {
+        assert_eq!(state.group_of(tab).expect("member").id, root);
+    }
+    assert_ne!(state.group_of(keep.as_str()).expect("child").id, root);
+    assert!(state.groups[&root].tab_ids.starts_with(&[keep, a, b]));
+}
+
+#[test]
+fn grouping_loose_tabs_skips_selected_anchors() {
+    let h = harness();
+    let window = h.window();
+    let a = h.open(&window, "https://a.example/");
+    let b = h.open(&window, "https://b.example/");
+    let c = h.open(&window, "https://c.example/");
+    let tabs = [a.as_str(), b.as_str()];
+    let answer = h
+        .app
+        .answer_control(
+            "apply",
+            &json!({"ops": [{"op": "group.create", "tabs": tabs, "pinned": false}]}),
+        )
+        .expect("apply answers");
+    h.pump();
+    assert_eq!(answer["ok"], true, "{answer}");
+    assert!(h.state().windows[&window].tab_ids.ends_with(&[a, b, c]));
+}
+
 #[test]
 fn top_between_pinned_groups_becomes_a_row() {
     out_of_group(true, false);

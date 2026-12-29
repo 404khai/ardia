@@ -1060,13 +1060,8 @@ impl<'a> Runner<'a> {
                     return Err(fail(format!("tab {id} isn't pinned as asked.")));
                 }
             } else if let Some(group) = &p.group {
-                let in_group = match group {
-                    Some(g) => state
-                        .group(g.as_str())
-                        .is_some_and(|g| g.tab_ids.contains(id)),
-                    None => groups::innermost_group_of(&state.groups, id.as_str()).is_none(),
-                };
-                if !in_group || t.pin.is_some() {
+                let actual = state.group_of(id.as_str()).map(|g| &g.id);
+                if actual != group.as_ref() || t.pin.is_some() {
                     return Err(fail(match group {
                         Some(g) => format!("tab {id} isn't in group {g}."),
                         None => format!("tab {id} is still in a group."),
@@ -1254,23 +1249,20 @@ impl<'a> Runner<'a> {
             }
             match &p.group {
                 Some(Some(group)) => {
-                    if groups::innermost_group_of(&self.s().groups, id.as_str()).as_ref()
-                        != Some(group)
+                    if !state
+                        .groups
+                        .get(group)
+                        .is_some_and(|g| g.tab_ids.contains(id))
                     {
                         self.act(Action::AddToGroup {
                             group: group.clone(),
                             tabs: vec![id.clone()],
                         });
+                    } else {
+                        self.lift_tabs(std::slice::from_ref(id), Some(group));
                     }
                 }
-                Some(None)
-                    if groups::innermost_group_of(&self.s().groups, id.as_str()).is_some() =>
-                {
-                    self.act(Action::RemoveFromGroups {
-                        tabs: vec![id.clone()],
-                    });
-                }
-                Some(None) => {}
+                Some(None) => self.lift_tabs(std::slice::from_ref(id), None),
                 None => {}
             }
         }
@@ -1315,11 +1307,7 @@ impl<'a> Runner<'a> {
             .filter(|id| self.s().in_pinned_container(id.as_str()))
             .cloned()
             .collect();
-        if !pinned_members.is_empty() {
-            self.act(Action::RemoveFromGroups {
-                tabs: pinned_members,
-            });
-        }
+        self.lift_tabs(&pinned_members, None);
         let open: Vec<TabId> = ids
             .iter()
             .filter(|id| self.s().tab(id.as_str()).is_some())
@@ -1565,11 +1553,7 @@ impl<'a> Runner<'a> {
         self.guard_emptied(&leaving, &staying)?;
         let ids = self.moved_into(&ids, &to);
         if let Some(placement) = &placement {
-            if placement.pinned || placement.group == Some(None) {
-                self.move_top_level(&ids, &to, placement);
-            } else {
-                self.place_each(&ids, placement);
-            }
+            self.place_moved(&ids, &to, placement);
         }
         let changed = Changed {
             tabs: panes.iter().map(|t| t.to_string()).collect(),
@@ -1683,9 +1667,7 @@ impl<'a> Runner<'a> {
                 pin: None,
             });
         }
-        if !members.is_empty() {
-            self.act(Action::RemoveFromGroups { tabs: members });
-        }
+        self.lift_tabs(&members, None);
         let changed = Changed {
             tabs: panes.iter().map(|t| t.to_string()).collect(),
             groups: Vec::new(),
@@ -1787,7 +1769,7 @@ impl<'a> Runner<'a> {
                     .then(|| self.besides_own_group(&ids, &to))
                     .flatten()
             });
-            let placement = if dest.is_some() && pinned && parent_id.is_none() {
+            let placement = if pinned && parent_id.is_none() {
                 Placement {
                     pinned: true,
                     row: Some(true),
@@ -1802,7 +1784,7 @@ impl<'a> Runner<'a> {
                     before,
                 }
             };
-            self.place_each(&ids, &placement);
+            self.place_moved(&ids, &to, &placement);
             let name = op.text("name").unwrap_or_default().to_owned();
             let id = self
                 .act(Action::GroupTabs {
