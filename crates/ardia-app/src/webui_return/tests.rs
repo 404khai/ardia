@@ -22,7 +22,13 @@ fn write(path: &Path, body: &str) {
 }
 
 fn earlier_app() -> tempfile::TempDir {
-    let local = tempfile::tempdir().unwrap();
+    earlier_app_in(&std::env::temp_dir())
+}
+
+fn earlier_app_in(parent: &Path) -> tempfile::TempDir {
+    #[cfg(unix)]
+    let parent = parent.canonicalize().unwrap();
+    let local = tempfile::tempdir_in(parent).unwrap();
     let folder = local.path().join(WEBUI_FOLDER);
     write(&folder.join("session.json"), "{}");
     write(&folder.join("Chromium/Local State"), "{}");
@@ -35,6 +41,23 @@ fn earlier_app() -> tempfile::TempDir {
 
 fn history(local: &Path) -> Option<String> {
     std::fs::read_to_string(local.join("Ardia/User Data/Default/History")).ok()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_fixture_resolves_a_linked_temp_folder_but_migration_still_refuses_it() {
+    let root = tempfile::tempdir().unwrap();
+    let link = root.path().join("tmp");
+    std::fs::create_dir(root.path().join("real")).unwrap();
+    std::os::unix::fs::symlink("real", &link).unwrap();
+    let local = earlier_app_in(&link);
+    let linked = link.join(local.path().file_name().unwrap());
+    let report = bring_back(&linked, &Plain, |_| ()).unwrap();
+    assert_eq!(report.outcome, Outcome::Refused);
+    assert_eq!(report.failed_stage, Some(ChromiumStage::Layout));
+
+    assert!(ready(local.path(), &Plain));
+    assert_eq!(history(local.path()).as_deref(), Some("web history"));
 }
 
 #[test]
