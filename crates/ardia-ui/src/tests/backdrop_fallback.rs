@@ -512,6 +512,7 @@ struct PanelScene {
     image: Option<Arc<gpui::RenderImage>>,
     grain: Option<crate::window::backdrop_fallback::GrainKey>,
     window_raster: Option<gpui::PolychromeSprite>,
+    window_grain: Vec<gpui::PolychromeSprite>,
     sprites: Vec<gpui::PolychromeSprite>,
     fill_order: Option<u32>,
     opaque_quads: Vec<(u32, Bounds<gpui::ScaledPixels>)>,
@@ -526,6 +527,32 @@ fn inside(outer: Bounds<gpui::ScaledPixels>, inner: Bounds<gpui::ScaledPixels>) 
 
 fn area(bounds: Bounds<gpui::ScaledPixels>) -> f32 {
     bounds.size.width.0.max(0.0) * bounds.size.height.0.max(0.0)
+}
+
+fn window_grain(
+    sprites: &[gpui::PolychromeSprite],
+    grain: Option<crate::window::backdrop_fallback::GrainKey>,
+    full: Bounds<gpui::ScaledPixels>,
+) -> Vec<gpui::PolychromeSprite> {
+    let side = grain.map(|key| key.side as f32).unwrap_or(0.0);
+    let corner = Bounds::new(
+        full.origin,
+        gpui::size(
+            gpui::ScaledPixels(side.min(full.size.width.0)),
+            gpui::ScaledPixels(side.min(full.size.height.0)),
+        ),
+    );
+    let Some(first) = sprites
+        .iter()
+        .find(|sprite| near(sprite.bounds, corner) && !near(sprite.bounds, full))
+    else {
+        return Vec::new();
+    };
+    sprites
+        .iter()
+        .filter(|sprite| sprite.tile.tile_id == first.tile.tile_id && sprite.order <= first.order)
+        .cloned()
+        .collect()
 }
 
 fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -> PanelScene {
@@ -548,6 +575,8 @@ fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
             .iter()
             .find(|sprite| near(sprite.bounds, full))
             .cloned();
+        let grain = view.backdrop().fallback_grain().map(|(key, _)| key);
+        let window_grain = window_grain(&scene.polychrome_sprites, grain, full);
         let fill_order = scene
             .quads
             .iter()
@@ -571,8 +600,9 @@ fn panel_scene(browser: &Browser, cx: &mut TestAppContext, selector: &'static st
             scale,
             backdrop: view.backdrop().fallback_backdrop(window),
             image: view.backdrop().fallback_image().cloned(),
-            grain: view.backdrop().fallback_grain().map(|(key, _)| key),
+            grain,
             window_raster,
+            window_grain,
             sprites: scene
                 .polychrome_sprites
                 .iter()
@@ -603,17 +633,7 @@ fn grain_sprites<'a>(
     scene: &'a PanelScene,
     over: &gpui::PolychromeSprite,
 ) -> Vec<&'a gpui::PolychromeSprite> {
-    let side = scene.grain.map(|key| key.side as f32).unwrap_or(0.0);
-    let whole = |sprite: &gpui::PolychromeSprite| {
-        (sprite.bounds.size.width.0 - side).abs() < 0.5
-            && (sprite.bounds.size.height.0 - side).abs() < 0.5
-    };
-    let Some(grain) = scene
-        .sprites
-        .iter()
-        .find(|sprite| whole(sprite))
-        .map(|sprite| sprite.tile.tile_id)
-    else {
+    let Some(grain) = scene.window_grain.first().map(|sprite| sprite.tile.tile_id) else {
         return Vec::new();
     };
     scene
@@ -746,9 +766,10 @@ fn the_floating_sidebar_paints_the_theme_gradient_and_grain_without_native_mater
                 "the {appearance} grain shows at {opacity}, not {}",
                 tile.opacity
             );
+            let half = key.side as f32 / 2.0;
             assert!(
-                tile.bounds.size.width.0 >= (key.side as f32) / 2.0 - 0.5
-                    && tile.bounds.size.height.0 >= (key.side as f32) / 2.0 - 0.5,
+                tile.bounds.size.width.0 >= half.min(scene.panel.size.width.0) - 0.5
+                    && tile.bounds.size.height.0 >= half.min(scene.panel.size.height.0) - 0.5,
                 "no {appearance} grain sliver is narrower than half a tile, so the corners stay round: {:?}",
                 tile.bounds
             );
@@ -887,18 +908,21 @@ fn the_docked_sidebar_shows_the_window_grain_without_native_materials(cx: &mut T
         let browser = Browser::open_with(cx, |host| grainy_green_space(host, appearance, 0.8));
         let scene = panel_scene(&browser, cx, "sidebar");
         assert!(scene.backdrop.is_some(), "{appearance}");
-        let key = scene
-            .grain
-            .unwrap_or_else(|| panic!("a {appearance} grainy window rasterizes its grain"));
-        let side = key.side as f32;
+        assert!(scene.grain.is_some(), "{appearance}");
         let tiles: Vec<_> = scene
-            .sprites
+            .window_grain
             .iter()
-            .filter(|sprite| {
-                (sprite.bounds.size.width.0 - side).abs() < 0.5
-                    && (sprite.bounds.size.height.0 - side).abs() < 0.5
-            })
+            .filter(|sprite| area(sprite.bounds.intersect(&scene.panel)) > 0.0)
             .collect();
+        let covered: f32 = tiles
+            .iter()
+            .map(|sprite| area(sprite.bounds.intersect(&scene.panel)))
+            .sum();
+        assert!(
+            covered >= area(scene.panel) * 0.99,
+            "the window's grain lies under the whole {appearance} docked sidebar: {covered} of {}",
+            area(scene.panel)
+        );
         assert!(
             !tiles.is_empty(),
             "the {appearance} docked sidebar sits over the window's grain"
