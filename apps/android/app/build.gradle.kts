@@ -462,9 +462,21 @@ android {
         buildConfig = true
         resValues = true
     }
+    androidResources {
+        localeFilters += "en"
+    }
     packaging {
         jniLibs {
             useLegacyPackaging = false
+        }
+        resources {
+            excludes += listOf(
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json",
+                "META-INF/*.version",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+            )
         }
     }
     lint {
