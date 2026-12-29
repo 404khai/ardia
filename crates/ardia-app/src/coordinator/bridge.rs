@@ -297,6 +297,7 @@ impl Bridge {
 #[derive(Default)]
 pub struct Bridge {
     pub path_pickers: crate::path_picker::PathPickers,
+    pub(crate) open_file_asks: crate::path_picker::OpenFileAsks,
     pub windows: crate::maps::MirroredBiMap<WindowId, EngineWindowId>,
     pub tabs: crate::maps::MirroredBiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
