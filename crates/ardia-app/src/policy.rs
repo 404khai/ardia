@@ -423,12 +423,12 @@ impl AppCoordinator {
         };
         let little_ardia = kind == WindowKind::LittleArdia;
         if !page_key_reaches_ardia(
-            self.focused_page_full_screen(),
+            self.page_owns_key(event, reach),
             safe_mode_page_keys(&keys, little_ardia),
         ) {
             return false;
         }
-        let Some(command) = ardia_ui::keybindings::page_command_for_keys_on(
+        let Some(command) = ardia_ui::keybindings::page_keys::page_command_for_keys_on(
             platform,
             &state,
             &keys,
@@ -451,7 +451,7 @@ impl AppCoordinator {
             return true;
         }
         if reach == PageKeyReach::Unhandled
-            && crate::linux_page_keys::chromium_keeps_unhandled(&command)
+            && crate::linux_page_keys::chromium_keeps_unhandled(&command, &keys)
         {
             return false;
         }

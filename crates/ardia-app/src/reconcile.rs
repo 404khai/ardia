@@ -8566,6 +8566,90 @@ mod tests {
     }
 
     #[test]
+    fn a_full_screen_page_on_linux_gets_chromiums_keys_first_and_your_command_what_it_leaves() {
+        use ardia_engine::{KeyEvent, KeyEventKind, Modifiers};
+        use ardia_state::shortcuts::Shortcut;
+        use ardia_state::{Action, PageUpdate};
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let h = SlotApp::build(EngineBackend::Linux, false);
+        h.slots(Vec::new());
+        let engine_window = h.app.engine_window(&h.window).expect("attached");
+        let page = h.tab.clone();
+        h.app.dispatch_quietly(Action::UpdatePage {
+            tab: page,
+            update: PageUpdate {
+                fullscreen: Some(true),
+                ..PageUpdate::default()
+            },
+        });
+        let policy = crate::policy::AppPolicy::new(Arc::downgrade(&h.app), Vec::new());
+        let runs = |key_code: u16, typed: &str, modifiers: Modifiers| {
+            let event = KeyEvent {
+                kind: KeyEventKind::Down,
+                key_code,
+                characters: String::new(),
+                characters_ignoring_modifiers: typed.to_owned(),
+                modifiers,
+                is_repeat: false,
+            };
+            h.app.take_effects();
+            assert!(
+                !ardia_engine::HostPolicy::pre_handle_key(&policy, engine_window, &event),
+                "the page gets {event:?} first"
+            );
+            let taken = ardia_engine::HostPolicy::handle_key(&policy, engine_window, &event);
+            let ran = h
+                .app
+                .take_effects()
+                .into_iter()
+                .find_map(|effect| match effect {
+                    ShellEffect::RunPageShortcut { command, .. } => Some(command),
+                    _ => None,
+                });
+            assert_eq!(taken, ran.is_some(), "{event:?}");
+            ran
+        };
+        let bind = |id: &str, keys: Option<&str>| {
+            h.app
+                .dispatch_action(Action::SetShortcut {
+                    id: id.to_owned(),
+                    shortcut: keys.map(|keys| Shortcut::parse_glyphs(keys).expect("a shortcut")),
+                })
+                .expect("the shortcut is set");
+        };
+        let ctrl = Modifiers::CONTROL;
+        let shift = ctrl | Modifiers::SHIFT;
+        for (key_code, typed, modifiers, command) in [
+            (0x54, "t", ctrl, Some("newTab")),
+            (0x4E, "n", ctrl, Some("newWindow")),
+            (0x57, "w", ctrl, Some("closeTab")),
+            (0x54, "T", shift, Some("reopenClosedTab")),
+            (0x4E, "N", shift, Some("newIncognitoWindow")),
+            (0x09, "\t", ctrl, Some("tabSwitcher:forward")),
+            (0x73, "", ctrl, Some("closeTab")),
+            (0x73, "", Modifiers::OPTION, Some("closeTab")),
+            (0x73, "", shift, None),
+            (0x52, "r", ctrl, None),
+            (0x44, "d", ctrl, None),
+        ] {
+            assert_eq!(
+                runs(key_code, typed, modifiers).as_deref(),
+                command,
+                "{typed}"
+            );
+        }
+        bind("newTab", Some("⌥⇧⌘B"));
+        assert_eq!(runs(0x54, "t", ctrl), None, "nothing is bound to it now");
+        bind("duplicateTab", Some("⌘T"));
+        assert_eq!(runs(0x54, "t", ctrl).as_deref(), Some("duplicateTab"));
+        bind("toggleMute", Some("⌘F4"));
+        assert_eq!(runs(0x73, "", ctrl).as_deref(), Some("toggleMute"));
+        bind("newWindow", None);
+        bind("print", Some("⌘N"));
+        assert_eq!(runs(0x4E, "n", ctrl).as_deref(), Some("print"));
+    }
+
+    #[test]
     fn a_new_tab_offer_passes_over_a_main_window_still_attaching() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let h = SlotApp::build(EngineBackend::Linux, false);
