@@ -10,11 +10,11 @@ use super::edit;
 use crate::rebase_tests::default_profile;
 use crate::tests::{Mac, mac, open_win, pstr, tmp};
 
-const MINE: &str = "https://site.example/mine";
-const OTHER: &str = "https://site.example/other";
-const START: &str = "https://start.example/";
+pub(super) const MINE: &str = "https://site.example/mine";
+pub(super) const OTHER: &str = "https://site.example/other";
+pub(super) const START: &str = "https://start.example/";
 
-fn open_page(m: &Mac, window: &WindowId, url: &str) -> TabId {
+pub(super) fn open_page(m: &Mac, window: &WindowId, url: &str) -> TabId {
     let tab = NewTab {
         url: Some(url.into()),
         ..NewTab::default()
@@ -24,19 +24,19 @@ fn open_page(m: &Mac, window: &WindowId, url: &str) -> TabId {
     made.unwrap().tab.unwrap()
 }
 
-fn pin_page(m: &Mac, window: &WindowId, url: &str) {
+pub(super) fn pin_page(m: &Mac, window: &WindowId, url: &str) {
     let tab = open_page(m, window, url);
     let pin = Some(TabPin::Row);
     edit(m, Action::SetPin { tab, pin });
 }
 
-fn tab_on(m: &Mac, url: &str) -> TabId {
+pub(super) fn tab_on(m: &Mac, url: &str) -> TabId {
     let s = m.store.snapshot();
     let mut tabs = s.tabs.values();
     tabs.find(|t| t.pin_home() == url).expect(url).id.clone()
 }
 
-fn show(m: &Mac, tab: &TabId, page: TabPage) {
+pub(super) fn show(m: &Mac, tab: &TabId, page: TabPage) {
     m.store.edit(|s| {
         let mut next = s.clone();
         let tab = Arc::make_mut(&mut next.tabs).get_mut(tab)?;
@@ -45,7 +45,7 @@ fn show(m: &Mac, tab: &TabId, page: TabPage) {
     });
 }
 
-fn is_pin(m: &Mac, tab: &TabId) -> bool {
+pub(super) fn is_pin(m: &Mac, tab: &TabId) -> bool {
     m.store.snapshot().in_pinned_container(tab.as_str())
 }
 
@@ -58,7 +58,7 @@ fn pins(m: &Mac) -> BTreeSet<String> {
     pinned.map(|t| t.pin_home().to_owned()).collect()
 }
 
-fn rounds(macs: &[&Mac]) {
+pub(super) fn rounds(macs: &[&Mac]) {
     for _ in 0..4 {
         for m in macs {
             m.cycles(1);
@@ -88,7 +88,7 @@ fn synced<const N: usize>(names: [&str; N], pages: &[&str]) -> (tempfile::TempDi
     (folder, macs)
 }
 
-fn tidy(m: &Mac, tab: &TabId, scope: TidyScope) -> Tidied {
+pub(super) fn tidy(m: &Mac, tab: &TabId, scope: TidyScope) -> Tidied {
     let s = m.store.snapshot();
     let window = s.tabs[tab].window_id.clone();
     let plan = tidy_plan_in(&s, window.as_str(), None, scope).expect("a plan");
@@ -105,7 +105,7 @@ fn tidy(m: &Mac, tab: &TabId, scope: TidyScope) -> Tidied {
     tidied
 }
 
-fn undo_if_offered(m: &Mac, tidied: Tidied) {
+pub(super) fn undo_if_offered(m: &Mac, tidied: Tidied) {
     if can_undo_tidy(&m.store.snapshot(), &tidied) {
         edit(m, Action::UntidyTabs { tidied });
     }

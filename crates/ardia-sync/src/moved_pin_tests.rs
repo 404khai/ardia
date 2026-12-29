@@ -6,6 +6,7 @@ use super::rebase_tests::{create_profile, default_profile, pinned_set};
 use super::tests::{Mac, mac, open_win, pstr, tmp};
 
 mod tidy_undo;
+mod undo_table;
 
 const MAIL: &str = "https://mail.example/";
 const NEWS: &str = "https://news.example/";
