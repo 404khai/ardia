@@ -33,11 +33,12 @@ import Testing
     #expect(await wakes.next() != nil)
   }
 
-  @Test("The phone's own sync writes never wake its watcher")
-  func ownWriteIsQuiet() async throws {
+  @Test("The phone's own sync writes stay quiet during the echo window")
+  func ownWriteIsQuiet() throws {
     let scratch = try Scratch()
     defer { scratch.remove() }
-    let folder = CoordinatedSyncFolder(root: scratch.root, securityScoped: false)
+    let time = Mutex(ContinuousClock.now)
+    let folder = CoordinatedSyncFolder(root: scratch.root, securityScoped: false, now: { time.withLock { $0 } })
     let changes = Counter()
     folder.watcher.start { changes.bump() }
     defer { folder.watcher.stop() }
@@ -45,8 +46,16 @@ import Testing
     try folder.createDirectory(path: "chain")
     try folder.write(path: "chain/entry.nns", bytes: Data("entry".utf8))
     try folder.remove(path: "manifest.json")
-    try? await Task.sleep(for: .seconds(1))
+    time.withLock { $0 += .seconds(5) - .nanoseconds(1) }
+    let entry = scratch.root.appending(path: "chain/entry.nns")
+    folder.watcher.presentedSubitemDidAppear(at: scratch.root.appending(path: "chain"))
+    folder.watcher.presentedSubitemDidAppear(at: entry)
+    folder.watcher.presentedSubitemDidChange(at: scratch.root.appending(path: "manifest.json"))
+    folder.watcher.presentedItemDidChange()
     #expect(changes.value == 0)
+    time.withLock { $0 += .nanoseconds(1) }
+    folder.watcher.presentedSubitemDidAppear(at: entry)
+    #expect(changes.value > 0)
   }
 
   @Test("A directory keeps its own-write key after it appears")
@@ -68,7 +77,8 @@ import Testing
     let chain = root.appending(path: "chain", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: chain, withIntermediateDirectories: true)
     try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
-    let watcher = SyncFolderWatcher(root: alias)
+    let start = ContinuousClock.now
+    let watcher = SyncFolderWatcher(root: alias, now: { start })
     let changes = Counter()
     watcher.start { changes.bump() }
     defer { watcher.stop() }
