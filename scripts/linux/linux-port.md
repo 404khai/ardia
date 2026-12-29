@@ -72,6 +72,10 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   - An import that is put back after a stop leaves its copies in `Backups/before-linux-webui-import-<ms>-copies/`,
     because they may be the only ones. If they can't be moved there, they stay in `.linux-webui-import/` until the web
     UI's folder is imported again.
+  - Its `originalsAside` says whether every file that was in the way is in `Backups` and copies may have moved in. So an
+    original that was deleted there, or is out of reach because `Backups` was moved away or replaced, isn't taken for one
+    that was put back already. Ardia then keeps the record, moves nothing and doesn't start until the original is back
+    (#19134). Putting back works without updating it when the disk is full, unless a copy of such a file is lost too.
   - Ardia doesn't start when putting back fails too, or when `linux-webui-import.moving` can't be read. If it is empty (an
     older version wrote it) or damaged, Ardia needs the web UI's folder to start. So a half import is never opened, and
     the marker lands only once every document is in place.
