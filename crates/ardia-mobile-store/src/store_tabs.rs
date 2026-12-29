@@ -272,6 +272,9 @@ impl Store {
             let stays = data
                 .find(&commit.tab_id)
                 .is_some_and(|tab| same_page(&tab.url, &commit.url));
+            if !stays {
+                data.forget_page_look(&commit.tab_id);
+            }
             let patch = TabPatch {
                 url: Some(commit.url.clone()),
                 title: (!stays || !commit.title.is_empty()).then(|| commit.title.clone()),

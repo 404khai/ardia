@@ -256,6 +256,14 @@ impl TabsData {
             .is_some_and(|tab| patch_tab(tab, patch, delta))
     }
 
+    pub fn forget_page_look(&mut self, id: &str) {
+        let mut live = self.open.iter_mut().chain(self.privates.iter_mut());
+        if let Some(tab) = live.find(|t| t.id == id) {
+            tab.favicon_url = None;
+            tab.theme_color = None;
+        }
+    }
+
     pub fn update_live(
         &mut self,
         id: &str,

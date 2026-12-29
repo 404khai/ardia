@@ -571,6 +571,60 @@ fn a_tab_keeps_its_title_only_while_it_stays_on_the_same_page() {
 }
 
 #[test]
+fn a_tab_keeps_its_icon_and_color_only_while_it_stays_on_the_same_page() {
+    const ICON: Option<&str> = Some("https://a.example/icon.png");
+    const OTHER: Option<&str> = Some("https://b.example/icon.png");
+    const RED: Option<&str> = Some("#FF0000");
+    let dir = tempfile::tempdir().unwrap();
+    let store = open_store(dir.path());
+    for private in [false, true] {
+        let tab = open_tab(&store, "https://start.example/", private);
+        let look = |icon: Option<&str>, color: Option<&str>| TabAction::Update {
+            id: tab.clone(),
+            patch: TabPatch {
+                favicon_url: icon.map(str::to_owned),
+                theme_color: color.map(str::to_owned),
+                ..TabPatch::default()
+            },
+        };
+        let steps = [
+            ("https://a.example/", None, (None, None)),
+            ("https://a.example/", None, (ICON, RED)),
+            ("https://a.example/#part", None, (ICON, RED)),
+            ("https://b.example/", None, (None, None)),
+            ("https://a.example/", ICON, (ICON, None)),
+            ("https://b.example/", OTHER, (OTHER, None)),
+            ("https://a.example/?page=2", None, (None, None)),
+        ];
+        for (step, (url, icon, shown)) in (1u64..).zip(steps) {
+            store
+                .commit_navigation(NavigationCommit {
+                    favicon_url: icon.map(str::to_owned),
+                    ..commit(&tab, step, url, "Page")
+                })
+                .unwrap();
+            let snapshot = store.snapshot();
+            let mut tabs = snapshot.open.iter().chain(&snapshot.privates);
+            let now = tabs.find(|t| t.id == tab).unwrap();
+            let look_now = (now.favicon_url.as_deref(), now.theme_color.as_deref());
+            assert_eq!(look_now, shown, "{url}");
+            if url.starts_with("https://a.example/") {
+                store.apply(look(ICON, RED), 3_000).unwrap();
+            }
+        }
+        store
+            .commit_navigation(commit(&tab, 8, "https://plain.example/", ""))
+            .unwrap();
+    }
+    store.flush().unwrap();
+    store.close().unwrap();
+    let saved = open_store(dir.path()).snapshot();
+    assert_eq!(saved.open[0].url, "https://plain.example/");
+    assert_eq!(saved.open[0].favicon_url, None);
+    assert_eq!(saved.open[0].theme_color, None);
+}
+
+#[test]
 fn every_way_in_cleans_a_tab_title_and_group_name() {
     const HOSTILE: &str = " Pay\u{202E}\u{2028}now\u{2067} (3)\u{200F}\n";
     const CLEAN: &str = "Pay now (3)\u{200F}";
