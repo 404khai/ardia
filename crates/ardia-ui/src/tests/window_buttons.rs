@@ -451,9 +451,23 @@ fn linux_header_menu_keeps_inside_the_sidebar_beside_profile_and_downloads(
 }
 
 #[gpui::test]
+fn browser_keys_and_caption_buttons_use_the_same_platform(cx: &mut TestAppContext) {
+    for platform in Platform::ALL {
+        let browser = Browser::open_on(cx, platform);
+        browser.redraw(cx);
+        assert_eq!(cx.read(crate::platform::current), platform);
+        assert_eq!(crate::window::caption_buttons::platform(), platform);
+        assert_eq!(
+            browser.bounds(cx, "app-menu").is_some(),
+            !platform.is_mac(),
+            "{platform:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn linux_keyboard_opens_the_header_menu_under_its_button(cx: &mut TestAppContext) {
     use crate::msg::{MenuTarget, Msg};
-    let _linux = DrawnAsLinux::on();
     let browser = Browser::open_on(cx, Platform::Linux);
     set(&browser, cx, "addressBar", "toolbar");
     for side in ["right", "left"] {

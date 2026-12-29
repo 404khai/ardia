@@ -217,7 +217,8 @@ impl Browser {
         platform: ardia_state::platform::Platform,
         prepare: impl FnOnce(&MockUiHost),
     ) -> Browser {
-        cx.update(|cx| crate::platform::set(platform, cx));
+        let drawn = DrawnPlatform::on(cx, platform);
+        cx.on_quit(move || drop(drawn));
         Self::open_with(cx, prepare)
     }
 
