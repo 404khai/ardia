@@ -277,7 +277,7 @@ test("macOS attached tests wait for a drawable before asserting a draw, and wait
   assert.doesNotMatch(until, /for _ in 0\.\./, `${attached}: run_main_queue_until has no fixed number of turns`);
   const drawn = text.match(/fn drawn\([^)]*\)[^{]*\{[\s\S]*?\n    \}\n/)?.[0] ?? "";
   assert.match(drawn, /wait_for_drawable\(window\)[\s\S]*wait_for_group_drawables\(window, scene\)[\s\S]*window\.draw\(scene\)/, `${attached}: drawn() waits for the window's drawable and each group's, then draws`);
-  const timedDraw = rustFns(text).find((fn) => fn.name === poolCheck)?.body ?? "";
+  const timedDraw = rustFns(text).find((fn) => fn.name === "own_window_fades_a_material_and_its_content_as_one_layer")?.body ?? "";
   assert.match(
     timedDraw,
     /run_main_queue_until\(pool_has_room\)\);\s*gpui_macos::wait_for_drawable\(&\*window\)[^;]*;\s*gpui_macos::wait_for_group_drawables\(&\*window, &scene\)[^;]*;\s*let started = [^;]*;\s*assert!\(\s*window\.draw\(&scene\)/,
