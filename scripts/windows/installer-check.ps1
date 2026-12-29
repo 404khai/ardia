@@ -68,7 +68,7 @@ function Invoke-Quietly([string]$program, [string]$what) {
 function Stop-InstalledCopy {
   $deadline = (Get-Date).AddSeconds(30)
   do {
-    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase) })
+    $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $p = $_.Path; $p -and $p.StartsWith("$folder\", [StringComparison]::OrdinalIgnoreCase) })
     foreach ($process in $running) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     Start-Sleep -Milliseconds 300
   } while ($running.Count -and (Get-Date) -lt $deadline)
@@ -272,7 +272,7 @@ try {
     Write-Host "installer-check: installed launch, feature verification and shutdown took $($featureTime.ElapsedMilliseconds) ms"
     $quitDeadline = (Get-Date).AddSeconds(30)
     do {
-      $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
+      $running = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $p = $_.Path; $p -and $p.StartsWith($folder, [StringComparison]::OrdinalIgnoreCase) })
       if (-not $running.Count -or (Get-Date) -ge $quitDeadline) { break }
       Start-Sleep -Milliseconds 100
     } while ($true)

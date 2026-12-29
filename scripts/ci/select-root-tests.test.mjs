@@ -377,6 +377,12 @@ test("a pull request that changes a file gpui-invariants scans without naming ru
   assert.deepEqual(gaps, []);
 });
 
+test("a pull request that changes any PowerShell script runs the check that a process's path is read once (#19146)", () => {
+  const scripts = trackedFiles().filter((file) => file.endsWith(".ps1"));
+  assert.ok(scripts.includes("scripts/windows/keep-in-front.ps1") && scripts.some((file) => file.startsWith("scripts/test-lab/")));
+  assert.deepEqual([...scripts, "scripts/agent/new.ps1", "tools/new.psm1"].filter((file) => !picksFor(file)("scripts/gpui-invariants.test.mjs")), []);
+});
+
 test("a pull request that changes anything the privacy host scan reads runs it", () => {
   const scan = readFileSync("scripts/privacy-endpoints.test.mjs", "utf8").match(/const SCANNED = \[([\s\S]*?)\];/)[1];
   const roots = [...scan.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
