@@ -778,6 +778,7 @@ impl<'a> Tx<'a> {
                 Ok(())
             }
             Action::ReturnToPinnedUrl { tab } => self.return_to_pinned(&tab),
+            Action::KeepPinnedUrl { tab, url } => self.keep_pinned_url(&tab, url),
             Action::SetPinnedUrl { tab, url } => self.set_pinned_url(&tab, url),
             Action::ToggleReopenAtPinnedUrl { tab } => self.toggle_reopen_at_pinned_url(&tab),
             Action::ClearUnpinned { window } => self.clear_unpinned(&window).map(|_| ()),
@@ -806,6 +807,9 @@ impl<'a> Tx<'a> {
             Action::UpdateGroup { group, patch } => self.update_group(group, patch),
             Action::AddToGroup { group, tabs } => self.add_to_group(group, tabs),
             Action::DropIntoGroup { group, tabs } => self.drop_into_group(group, tabs),
+            Action::MoveIntoFolder { tab, group, before } => {
+                self.move_into_folder(&tab, group, before.as_ref())
+            }
             Action::RemoveFromGroups { tabs } => self.remove_from_groups(tabs),
             Action::Ungroup { group } => self.ungroup(group),
             Action::CloseGroup { group } => self.close_group(&group),
