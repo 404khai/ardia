@@ -7,6 +7,7 @@
 #import "ArdiaCore.h"
 #import "answers.h"
 #import "code_range.h"
+#import "dialog_keys.h"
 #import "keyboard_holder.h"
 #import "link_event.h"
 #import "bridge.h"
@@ -1828,6 +1829,7 @@ static void RevealInsertedTab(ArdiaCoreWindow *window, ArdiaCoreTab *tab, ArdiaC
 }
 
 - (BOOL)window:(ArdiaCoreWindow *)window handleKeyEvent:(NSEvent *)event {
+  ardia_dialog_keys::NotePageDialog(window.window, event.window);
   const NSEventModifierFlags chord = event.modifierFlags &
       (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption);
   if (chord == NSEventModifierFlagCommand) {
@@ -4015,7 +4017,7 @@ extern "C" bool ardia_bridge_close_foreign_window(void *window) {
 
 - (void)perform:(NSMenuItem *)item {
   NSDictionary *command = [item.representedObject isKindOfClass:NSDictionary.class] ? item.representedObject : nil;
-  if (!command) return;
+  if (!command || ardia_dialog_keys::HoldBack(command[@"command"])) return;
   if ([@[ @"closeTab", @"closeWindow" ] containsObject:command[@"command"] ?: @""] && CloseForeignWindow(NSApp.keyWindow)) {
     Emit(@{@"event" : @"menuCommand", @"command" : @"closedForeignWindow", @"arg" : command[@"command"]});
     return;
@@ -4153,7 +4155,7 @@ NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles, NSMenu *existing = ni
     [menus addObject:menu ?: BuildMenu(menuSpec, roles)];
     [specs addObject:menuSpec];
   }
-  NSMenu *bar = source && !roles.edit ? source : [[NSMenu alloc] initWithTitle:@"Main Menu"];
+  NSMenu *bar = source && !roles.edit ? source : [[ABMenuBar alloc] initWithTitle:@"Main Menu"];
   for (NSUInteger index = 0; index < menus.count; ++index) {
     NSMenuItem *root = index < (NSUInteger)bar.numberOfItems ? [bar itemAtIndex:index] : nil;
     NSMenu *menu = menus[index];

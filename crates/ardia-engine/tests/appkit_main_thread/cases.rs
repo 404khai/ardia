@@ -1496,6 +1496,145 @@ mod appkit {
         Ok(())
     }
 
+    const PRINT_PREVIEW_KEYS_CHILD: &str = "--print-preview-keys-child";
+
+    mod print_preview {
+        use std::sync::atomic::{AtomicPtr, Ordering};
+
+        use objc2::rc::Retained;
+        use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
+        use objc2::{AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send};
+        use objc2_app_kit::{NSApplication, NSWindow};
+        use objc2_foundation::{NSPoint, NSString};
+
+        static KEY: AtomicPtr<AnyObject> = AtomicPtr::new(std::ptr::null_mut());
+
+        define_class!(
+            #[unsafe(super(NSWindow))]
+            #[thread_kind = MainThreadOnly]
+            #[name = "NativeWidgetMacKeyCheckWindow"]
+            pub struct Preview;
+        );
+
+        define_class!(
+            #[unsafe(super(NSObject))]
+            #[ivars = Retained<NSWindow>]
+            #[name = "ArdiaKeyCheckCoreWindow"]
+            pub struct CoreWindow;
+
+            impl CoreWindow {
+                #[unsafe(method(window))]
+                fn window(&self) -> *mut NSWindow {
+                    Retained::as_ptr(self.ivars()).cast_mut()
+                }
+            }
+        );
+
+        pub fn core_window(window: Retained<NSWindow>) -> Retained<CoreWindow> {
+            let made = CoreWindow::alloc().set_ivars(window);
+            unsafe { msg_send![super(made), init] }
+        }
+
+        extern "C-unwind" fn key_window(_: *mut AnyObject, _: Sel) -> *mut AnyObject {
+            KEY.load(Ordering::SeqCst)
+        }
+
+        pub fn stand_in_for_the_key_window() {
+            let answer: Imp = unsafe {
+                std::mem::transmute::<
+                    extern "C-unwind" fn(*mut AnyObject, Sel) -> *mut AnyObject,
+                    Imp,
+                >(key_window)
+            };
+            let class: *const AnyClass = objc2::class!(NSApplication);
+            unsafe {
+                objc2::ffi::class_replaceMethod(
+                    class.cast_mut(),
+                    objc2::sel!(keyWindow),
+                    answer,
+                    c"@@:".as_ptr(),
+                )
+            };
+        }
+
+        pub fn press_back(
+            app: &NSApplication,
+            delegate: &AnyObject,
+            core: &CoreWindow,
+            from: &NSWindow,
+        ) -> bool {
+            KEY.store(std::ptr::from_ref(from).cast_mut().cast(), Ordering::SeqCst);
+            let bracket = NSString::from_str("[");
+            let event: Retained<AnyObject> = unsafe {
+                msg_send![
+                    objc2::class!(NSEvent),
+                    keyEventWithType: 10usize,
+                    location: NSPoint::new(0., 0.),
+                    modifierFlags: 1usize << 20,
+                    timestamp: 0f64,
+                    windowNumber: from.windowNumber(),
+                    context: std::ptr::null_mut::<AnyObject>(),
+                    characters: &*bracket,
+                    charactersIgnoringModifiers: &*bracket,
+                    isARepeat: false,
+                    keyCode: 33u16
+                ]
+            };
+            let handled: bool =
+                unsafe { msg_send![delegate, window: core, handleKeyEvent: &*event] };
+            let menu = app.mainMenu().expect("a main menu");
+            handled || unsafe { msg_send![&*menu, performKeyEquivalent: &*event] }
+        }
+    }
+
+    fn a_key_the_print_preview_hands_on_does_not_act_on_the_page_child(
+        mtm: MainThreadMarker,
+    ) -> Result<(), String> {
+        use objc2::msg_send;
+        use objc2::runtime::{AnyClass, AnyObject};
+        use repeated_quits::{commands, note};
+
+        let app = NSApplication::sharedApplication(mtm);
+        platform::install_bridge_host_for_test(note)
+            .map_err(|e| format!("the bridge takes this host: {e}"))?;
+        dia_menu_bar(&context())
+            .install()
+            .map_err(|e| e.to_string())?;
+        print_preview::stand_in_for_the_key_window();
+        let page: Retained<NSWindow> = asking::window(mtm);
+        let preview: Retained<print_preview::Preview> = asking::window(mtm);
+        unsafe {
+            page.setReleasedWhenClosed(false);
+            preview.setReleasedWhenClosed(false);
+        }
+        let core = print_preview::core_window(page.clone());
+        let class = AnyClass::get(c"ABWindowDelegate").ok_or("no window delegate")?;
+        let delegate: Retained<AnyObject> = unsafe { msg_send![class, new] };
+        let press = |from: &NSWindow| {
+            let taken = print_preview::press_back(&app, &delegate, &core, from);
+            (taken, commands())
+        };
+        for round in ["first", "second"] {
+            let on_the_page = press(&page);
+            ensure(
+                on_the_page == (true, vec!["back".to_owned()]),
+                format!("the {round} press on the page goes back: {on_the_page:?}"),
+            )?;
+            let in_the_preview = press(&preview);
+            ensure(
+                in_the_preview == (false, Vec::new()),
+                format!("the {round} press in the print preview does nothing: {in_the_preview:?}"),
+            )?;
+        }
+        Ok(())
+    }
+
+    fn a_key_the_print_preview_hands_on_does_not_act_on_the_page(
+        _: MainThreadMarker,
+    ) -> Result<(), String> {
+        the_child_check_passes(PRINT_PREVIEW_KEYS_CHILD, "print preview keys")
+    }
+
     const EDIT_MENU_CHECK_CHILD: &str = "--edit-menu-child";
 
     fn character_palette_items(bar: &objc2_app_kit::NSMenu) -> Result<usize, String> {
@@ -2422,6 +2561,10 @@ mod appkit {
                 "question keyboard",
                 a_question_that_blocks_the_app_keeps_the_keyboard_child,
             )),
+            Some(PRINT_PREVIEW_KEYS_CHILD) => Some((
+                "print preview keys",
+                a_key_the_print_preview_hands_on_does_not_act_on_the_page_child,
+            )),
             Some(EDIT_MENU_CHECK_CHILD) => {
                 Some(("Edit menu", edit_menu_rebuilds_keep_emoji_and_symbols_child))
             }
@@ -2436,7 +2579,11 @@ mod appkit {
                 }
             };
         }
-        let checks: [(&str, Check); 29] = [
+        let checks: [(&str, Check); 30] = [
+            (
+                "a key the print preview hands on doesn't act on the page",
+                a_key_the_print_preview_hands_on_does_not_act_on_the_page,
+            ),
             (
                 "a question that blocks the app keeps the keyboard",
                 a_question_that_blocks_the_app_keeps_the_keyboard,
