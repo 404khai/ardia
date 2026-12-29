@@ -2,6 +2,7 @@ mod detection;
 pub mod drain;
 pub mod native;
 pub mod page;
+mod requests;
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -24,6 +25,7 @@ use ardia_ui::UiHost as _;
 use drain::{DrainPort, DrainStage, PageBatch, Passage, Translated};
 use native::{Answered, LANGUAGES_NOT_READY, LanguageStatus, Problem, Translator};
 use page::{OTHER_FRAME, PageOp, page_answer, translator_call};
+use requests::{Asked, excluded};
 
 pub const FOLLOW_MS: u64 = 600;
 pub const DOCUMENT_POLL_MS: u64 = 250;
@@ -113,12 +115,6 @@ pub enum TranslateOrigin {
     ButtonMenu,
     SiteControls,
     PageMenu,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Asked {
-    request: u64,
-    on_excluded_site: bool,
 }
 
 pub struct TranslateBook {
@@ -895,10 +891,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn tab_never_translated(&self, tab: &TabId) -> bool {
-        let state = self.store.snapshot();
-        state
-            .tab(tab.as_str())
-            .is_some_and(|t| never_translated(&state.settings, &t.profile_id, &t.url))
+        excluded(&self.store.snapshot(), tab)
     }
 
     pub(crate) fn translate_view_for(&self, tab: &TabId) -> TranslateView {
@@ -982,35 +975,31 @@ impl AppCoordinator {
         target: Option<String>,
         origin: TranslateOrigin,
     ) {
-        let asked = self.ask_to_translate(&tab);
+        let request = self.ask_to_translate(&tab);
+        self.translate_page_from(tab, request, None, target, origin);
+    }
+
+    fn translate_page_from(
+        self: &Arc<Self>,
+        tab: TabId,
+        request: u64,
+        last_known: Option<String>,
+        target: Option<String>,
+        origin: TranslateOrigin,
+    ) {
         let me = Arc::clone(self);
         self.spawn(async move {
             let target = target.unwrap_or_else(|| me.default_target());
-            me.translate_page(&tab, asked, target, origin).await;
+            me.translate_page(&tab, request, last_known, target, origin)
+                .await;
         });
-    }
-
-    fn ask_to_translate(&self, tab: &TabId) -> Asked {
-        let on_excluded_site = self.tab_never_translated(tab);
-        let book = &mut self.bridge.lock().translate;
-        book.generations += 1;
-        let asked = Asked {
-            request: book.generations,
-            on_excluded_site,
-        };
-        book.waiting.insert(tab.clone(), asked);
-        asked
-    }
-
-    fn still_asked(&self, tab: &TabId, asked: Asked) -> bool {
-        self.bridge.lock().translate.waiting.get(tab) == Some(&asked)
-            && (asked.on_excluded_site || !self.tab_never_translated(tab))
     }
 
     async fn translate_page(
         self: &Arc<Self>,
         tab: &TabId,
-        asked: Asked,
+        request: u64,
+        last_known: Option<String>,
         target: String,
         origin: TranslateOrigin,
     ) {
@@ -1027,8 +1016,9 @@ impl AppCoordinator {
             .page_language(tab)
             .await
             .and_then(|page| page.language)
-            .or(known);
-        if !self.still_asked(tab, asked) {
+            .or(known)
+            .or(last_known);
+        if !self.still_asked(tab, request) {
             return;
         }
         let Some(source) = source else {
@@ -1051,15 +1041,15 @@ impl AppCoordinator {
         let mut token: Option<String> = None;
         let watch = FirstPassWatch::default();
         let ready = self.languages_ready(&source, &target).await;
-        if !self.still_asked(tab, asked) {
+        if !self.still_asked(tab, request) {
             return;
         }
         let outcome = match ready {
             Ok(true) => {
-                self.run_translation(tab, asked, &source, &target, &mut token, watch.clone())
+                self.run_translation(tab, request, &source, &target, &mut token, watch.clone())
                     .await
             }
-            Ok(false) => return self.wait_for_languages(tab, asked, source, target, origin),
+            Ok(false) => return self.wait_for_languages(tab, request, source, target, origin),
             Err(error) => Err(error),
         };
         let progress = &watch.progress;
@@ -1153,7 +1143,7 @@ impl AppCoordinator {
     fn wait_for_languages(
         self: &Arc<Self>,
         tab: &TabId,
-        asked: Asked,
+        request: u64,
         source: String,
         target: String,
         origin: TranslateOrigin,
@@ -1173,7 +1163,7 @@ impl AppCoordinator {
                 }
                 let Some(ready) = me
                     .upgrade()
-                    .filter(|app| app.still_asked(&tab, asked))
+                    .filter(|app| app.still_asked(&tab, request))
                     .map(|app| app.translator().ready(&source, &target))
                 else {
                     return;
@@ -1183,9 +1173,9 @@ impl AppCoordinator {
                 }
                 if let Some(app) = me
                     .upgrade()
-                    .filter(|app| app.still_asked(&tab, asked) && clock.now() < until)
+                    .filter(|app| app.still_asked(&tab, request) && clock.now() < until)
                 {
-                    app.translate_page_to(tab, Some(target), origin);
+                    app.translate_page_from(tab, request, Some(source), Some(target), origin);
                 }
                 return;
             }
@@ -1195,7 +1185,7 @@ impl AppCoordinator {
     async fn run_translation(
         self: &Arc<Self>,
         tab: &TabId,
-        asked: Asked,
+        request: u64,
         source: &str,
         target: &str,
         token: &mut Option<String>,
@@ -1205,7 +1195,7 @@ impl AppCoordinator {
         let mine = self.bridge.lock().translate.new_token();
         *token = Some(mine.clone());
         translator.open(&mine).await?;
-        if !self.still_asked(tab, asked) {
+        if !self.still_asked(tab, request) {
             translator.cancel(&mine);
             return Ok(false);
         }
@@ -1386,7 +1376,6 @@ impl AppCoordinator {
         }
         for affected in others.map(|other| &other.id).chain([tab]) {
             self.forget_detected_language(affected);
-            self.bridge.lock().translate.waiting.remove(affected);
         }
         if !self.translate_state(tab).is_idle() {
             let me = Arc::clone(self);

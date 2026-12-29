@@ -293,6 +293,7 @@ impl AppCoordinator {
             self.note_cli_active_tab_update(topics, update.revision);
         }
         if topics.intersects(Topics::SETTINGS) {
+            self.end_requests_on_newly_excluded_sites(update);
             self.post(|coordinator| coordinator.sync_control_server());
             let everywhere = update.state.settings.block_autoplay_everywhere;
             self.post(move |coordinator| {

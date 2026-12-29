@@ -8,10 +8,10 @@ use ardia_app::translate::{LANGUAGE_CHECK_GAP, LANGUAGE_WAIT};
 use ardia_app::{AppCoordinator, CoordinatorConfig};
 use ardia_engine::mock::MockCall;
 use ardia_engine::{BrowserEngine, ContextMenuTarget, EngineEvent, MockBrowserEngine};
-use ardia_state::TabId;
 use ardia_state::actions::{Action, NewTab};
 use ardia_state::settings::SettingsPatch;
 use ardia_state::windows::WindowKind;
+use ardia_state::{Interest, ProfileId, TabId, Topics};
 use ardia_ui::site::SiteAnswer;
 use ardia_ui::{HostCommand, UiHost};
 use parking_lot::Mutex;
@@ -179,6 +179,21 @@ struct Page {
     asked: Vec<Vec<Value>>,
 }
 
+fn excludes(app: &AppCoordinator, tab: &TabId, excluded: bool) {
+    let state = app.store().snapshot();
+    excludes_in(app, &state.tab(tab.as_str()).unwrap().profile_id, excluded);
+}
+
+fn excludes_in(app: &AppCoordinator, profile: &ProfileId, excluded: bool) {
+    let hosts: &[&str] = if excluded { &["lemonde.fr"] } else { &[] };
+    let sites = json!({ profile.as_str(): hosts });
+    app.dispatch_action(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("neverTranslateSites", sites),
+        from_sync: false,
+    })
+    .unwrap();
+}
+
 struct Harness {
     engine: Arc<MockBrowserEngine>,
     app: Arc<AppCoordinator>,
@@ -332,6 +347,19 @@ impl Harness {
         let url = url.to_owned();
         self.engine.emit(EngineEvent::UrlChanged { tab, url });
         self.pump();
+    }
+
+    fn starts_reloading(&self, tab: &TabId) {
+        {
+            let mut page = self.page.lock();
+            page.lang = "";
+            page.parts.clear();
+        }
+        self.loading(tab, true);
+    }
+
+    fn settings_file_excludes(&self, tab: &TabId, excluded: bool) {
+        excludes(&self.app, tab, excluded);
     }
 
     fn shows(&self, lang: &'static str, parts: &[&str]) {
@@ -620,22 +648,201 @@ fn a_site_that_is_never_translated_still_waits_when_asked_and_a_switch_back_revi
 }
 
 #[test]
-fn a_site_excluded_in_the_settings_file_ends_the_wait() {
+fn a_reload_without_text_yet_translates_from_the_language_that_was_waited_for() {
     let h = Harness::new(false);
     let pass = h.hold_clock();
     let waiting = waiting_for_languages(&h);
-    let state = h.app.store().snapshot();
-    let profile = state.tab(waiting.tab.as_str()).unwrap();
-    let sites = json!({ profile.profile_id.as_str(): ["lemonde.fr"] });
+    h.starts_reloading(&waiting.tab);
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    assert!(h.app.translate_view(&waiting.tab).translated);
+    assert_eq!(h.toasts().last().unwrap(), "Translated to English");
+}
+
+#[test]
+fn a_site_excluded_in_the_settings_file_ends_the_wait_even_if_it_is_allowed_again() {
+    for allowed_again in [false, true] {
+        let h = Harness::new(false);
+        let pass = h.hold_clock();
+        let waiting = waiting_for_languages(&h);
+        h.settings_file_excludes(&waiting.tab, true);
+        if allowed_again {
+            h.settings_file_excludes(&waiting.tab, false);
+        }
+        h.model.downloading.store(false, Ordering::SeqCst);
+        pass(GAP);
+        waiting.untouched("the exclusion ended the wait");
+    }
+}
+
+fn before_settings_changes_arrive(
+    h: &Harness,
+    act: impl FnOnce(&Arc<AppCoordinator>) + Send + 'static,
+) {
+    let (app, act) = (Arc::clone(&h.app), Mutex::new(Some(act)));
+    let _listening = h
+        .app
+        .store()
+        .subscribe(Interest::Topics(Topics::SETTINGS), move |_| {
+            let act = act.lock().take();
+            if let Some(act) = act {
+                act(&app);
+            }
+        });
     h.app
         .dispatch_action(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("neverTranslateSites", sites),
+            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
             from_sync: false,
         })
         .unwrap();
+}
+
+fn the_languages_arrive(app: &Arc<AppCoordinator>, model: &Model) {
+    model.downloading.store(false, Ordering::SeqCst);
+    let later = Instant::now() + LANGUAGE_CHECK_GAP * 2;
+    app.set_clock(move || later);
+    app.poll_parked();
+}
+
+#[test]
+fn an_exclusion_that_has_not_arrived_yet_already_stops_the_wait() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    let (tab, model) = (waiting.tab.clone(), Arc::clone(&h.model));
+    before_settings_changes_arrive(&h, move |app| {
+        excludes(app, &tab, true);
+        the_languages_arrive(app, &model);
+    });
+    h.pump();
+    pass(2 * GAP);
+    pass(GAP);
+    waiting.untouched("the site was excluded before the languages were there");
+}
+
+#[test]
+fn a_wait_that_resumes_is_still_the_request_from_before_the_exclusion() {
+    let h = Harness::new(false);
+    let _pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    let (tab, model) = (waiting.tab.clone(), Arc::clone(&h.model));
+    let asking = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&asking);
+    before_settings_changes_arrive(&h, move |app| {
+        excludes(app, &tab, true);
+        excludes(app, &tab, false);
+        model.holds_answers.store(true, Ordering::SeqCst);
+        the_languages_arrive(app, &model);
+        seen.lock().push(waits::release_all(&model));
+        app.poll_parked();
+        seen.lock().push(model.held.lock().len());
+    });
+    assert_eq!(
+        *asking.lock(),
+        [1, 1],
+        "first the wait asks the Mac, then the translation"
+    );
+    h.pump();
+    while waits::release_all(&h.model) > 0 {
+        h.pump();
+    }
+    assert!(!h.app.translate_view(&waiting.tab).translated);
+    assert!(h.page.lock().applied.is_empty());
+}
+
+#[test]
+fn an_exclusion_that_arrives_late_never_ends_a_newer_request() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    let tab = waiting.tab.clone();
+    before_settings_changes_arrive(&h, move |app| {
+        excludes(app, &tab, true);
+        excludes(app, &tab, false);
+        app.send(HostCommand::SiteAnswer(tab, SiteAnswer::Translate));
+    });
+    h.pump();
     h.model.downloading.store(false, Ordering::SeqCst);
     pass(GAP);
-    waiting.untouched("the site is excluded now");
+    assert!(h.app.translate_view(&waiting.tab).translated);
+}
+
+#[test]
+fn a_tab_moved_to_a_profile_that_excludes_its_site_ends_the_wait() {
+    for excluded in [true, false] {
+        let h = Harness::new(false);
+        let pass = h.hold_clock();
+        let work = h
+            .app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        excludes_in(&h.app, &work, excluded);
+        h.app
+            .dispatch_action(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("warnBeforeMovingTabsToProfile", false),
+                from_sync: false,
+            })
+            .unwrap();
+        let waiting = waiting_for_languages(&h);
+        h.app
+            .dispatch_action(Action::MoveTabsToProfile {
+                tabs: vec![waiting.tab.clone()],
+                profile: work.clone(),
+                before: None,
+                background: false,
+            })
+            .unwrap();
+        h.pump();
+        let state = h.app.store().snapshot();
+        let moved = state.tab(waiting.tab.as_str()).expect("the same tab");
+        assert_eq!(moved.profile_id, work);
+        h.model.downloading.store(false, Ordering::SeqCst);
+        pass(GAP);
+        assert_eq!(
+            h.app.translate_view(&waiting.tab).translated,
+            !excluded,
+            "the exclusion decides, not the move"
+        );
+    }
+}
+
+#[test]
+fn a_request_on_an_excluded_site_outlives_other_settings_changes() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    h.settings_file_excludes(&waiting.tab, true);
+    h.pump();
+    waiting.ask();
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("hideToolbarWhileScrolling", true),
+            from_sync: false,
+        })
+        .unwrap();
+    h.pump();
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    assert!(h.app.translate_view(&waiting.tab).translated);
+}
+
+#[test]
+fn a_request_made_after_an_exclusion_came_and_went_is_kept() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let waiting = waiting_for_languages(&h);
+    h.settings_file_excludes(&waiting.tab, true);
+    h.settings_file_excludes(&waiting.tab, false);
+    waiting.ask();
+    h.model.downloading.store(false, Ordering::SeqCst);
+    pass(GAP);
+    assert!(h.app.translate_view(&waiting.tab).translated);
 }
 
 #[test]
