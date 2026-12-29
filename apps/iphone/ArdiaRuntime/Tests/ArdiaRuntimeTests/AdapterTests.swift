@@ -1021,6 +1021,23 @@ struct AdapterRuleTests {
     #expect(await written.states == [.running, .running, .finished])
   }
 
+  @Test("A download keeps its first start time when the phone sleeps")
+  func downloadStartSurvivesSleep() {
+    var uptime: TimeInterval = 100
+    var wallClock = Date(timeIntervalSince1970: 1_000)
+    let recorder = DownloadRecorder(runtime: CoreRuntime(), forwardingTo: nil, uptime: { uptime }, wallClock: { wallClock })
+    func startedMs(_ id: UUID, _ phase: DownloadCenter.Item.Phase) -> Int64? {
+      recorder.record(for: DownloadCenter.Item(id: id, name: "report.pdf", isPrivate: false, startedAt: 90, phase: phase))?.startedMs
+    }
+    let slept = UUID()
+    #expect(startedMs(slept, .running) == 990_000)
+    #expect(startedMs(UUID(), .failed(.network)) == 990_000)
+    uptime += 3
+    wallClock += 600
+    #expect(startedMs(slept, .running) == 990_000)
+    #expect(startedMs(slept, .failed(.network)) == 990_000)
+  }
+
   @Test("A retried download's old row goes only after the new one is saved")
   func replacedRowOutlivesAFailedSave() async throws {
     let steps = SavedSteps(failures: 2, failedRemovals: 1)
