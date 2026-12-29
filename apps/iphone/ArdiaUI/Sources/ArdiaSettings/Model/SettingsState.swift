@@ -70,6 +70,11 @@ nonisolated public struct ConnectProgress: Hashable, Sendable {
     self.isConnecting = isConnecting
     self.folderProblem = folderProblem
   }
+
+  func whileChoosing(_ choosing: Bool) -> ConnectProgress {
+    guard choosing, !phraseAdded else { return self }
+    return ConnectProgress(phraseAdded: true, isConnecting: true, folderProblem: folderProblem)
+  }
 }
 
 nonisolated public enum ScannerState: String, Hashable, Sendable, CaseIterable {

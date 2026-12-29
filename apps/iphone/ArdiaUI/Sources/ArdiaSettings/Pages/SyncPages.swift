@@ -183,8 +183,9 @@ struct SyncConnectPage: View {
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
   @State private var scanning = SettingsDemo.argument("ArdiaSettingsScanner") != nil
   @State private var width: CGFloat = 0
+  @State private var choosing = false
 
-  private var progress: ConnectProgress { services.connect }
+  private var progress: ConnectProgress { services.connect.whileChoosing(choosing) }
 
   var body: some View {
     Form {
@@ -225,7 +226,7 @@ struct SyncConnectPage: View {
         }
         SetupStep(number: 2, title: String(localized: "Choose the Ardia Sync Folder"), detail: progress.folderProblem ?? String(localized: "Choose the folder your computer syncs to, for example in iCloud Drive."), progress: progress.phraseAdded ? .current : .upcoming) {
           if progress.phraseAdded {
-            Button { actions.run(.chooseFolder) } label: {
+            Button { Task { await chooseFolder() } } label: {
               Text(progress.isConnecting ? String(localized: "Connecting…") : String(localized: "Choose Folder…"))
                 .lineLimit(nil)
             }
@@ -252,6 +253,15 @@ struct SyncConnectPage: View {
           if await actions.runAndWait(.scannedCode(code)) { scanning = false }
         }
       })
+    }
+  }
+
+  private func chooseFolder() async {
+    choosing = true
+    if await actions.runAndWait(.chooseFolder), path.last == .syncConnect {
+      path = SettingsPage.syncConnect.parents
+    } else {
+      choosing = false
     }
   }
 }

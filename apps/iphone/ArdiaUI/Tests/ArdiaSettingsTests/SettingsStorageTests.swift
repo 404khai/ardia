@@ -72,6 +72,18 @@ import Testing
     #expect(NotificationsState().kinds(SettingsOffers()) == [.downloads, .macTabs])
   }
 
+  @Test func connectKeepsShowingConnectingAfterThePhraseIsUsed() {
+    let used = ConnectProgress(phraseAdded: false, isConnecting: true)
+    #expect(used.whileChoosing(true) == ConnectProgress(phraseAdded: true, isConnecting: true))
+    #expect(ConnectProgress().whileChoosing(true) == ConnectProgress(phraseAdded: true, isConnecting: true))
+    let picking = ConnectProgress(phraseAdded: true)
+    #expect(picking.whileChoosing(true) == picking)
+    let refused = ConnectProgress(phraseAdded: true, folderProblem: "Wrong folder")
+    #expect(refused.whileChoosing(true) == refused)
+    #expect(used.whileChoosing(false) == used)
+    #expect(SettingsPage.syncConnect.parents == [.sync])
+  }
+
   @Test func searchFindsOfferedPagesAndPrefersTitleMatches() {
     let services = DemoSettingsServices()
     func results(_ query: String) -> [SettingsPage] {
