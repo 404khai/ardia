@@ -2335,7 +2335,9 @@ class RunnerTest(unittest.TestCase):
     def test_linux_isolates_and_spreads_heavy_a11y_focus_keyboard_and_soak_tests(self):
         heavy = {
             "tests::a11y_coverage::old_labels_in_onboarding_checkboxes": 20,
-            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it": 470,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_in_the_first_third_of_paths": 160,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_in_the_second_third_of_paths": 160,
+            "tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_in_the_last_third_of_paths": 160,
             "tests::keyboard_owner::no_three_moves_of_the_keyboard_leave_ardia_waiting_for_a_key_the_page_hears": 330,
             "tests::command_bar_soak::new_tab_opens_the_bar_after_every_three_things_that_can_happen": 340,
             "tests::a11y_coverage::old_labels_in_onboarding_choices": 20,
@@ -2350,7 +2352,7 @@ class RunnerTest(unittest.TestCase):
         for name, weight in heavy.items():
             self.assertIn((name,), by_names)
             self.assertEqual(by_names[(name,)].weight, weight)
-        shards = [gpui.shard_libtest_jobs(jobs, index, 8) for index in range(1, 9)]
+        shards = [gpui.shard_libtest_jobs(jobs, index, len(heavy)) for index in range(1, len(heavy) + 1)]
         placed = {
             name: index
             for index, shard in enumerate(shards)

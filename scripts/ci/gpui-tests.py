@@ -248,7 +248,6 @@ LIBTEST_WAITING_TESTS = (
 )
 LIBTEST_SINGLETON_WEIGHTS = (
     ("stateright_adapters::model::pinned_peers", 630),
-    ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it", 470),
     ("tests::closed_tab_page_focus::no_control_on_an_internal_page_", 410),
     ("tests::config_matrix::the_fast_matrix_matches_its_baseline_for_keys_in_the_sidebar", 380),
     ("tests::top_apps_boundary::a_row_swept_across_", 370),
@@ -280,6 +279,7 @@ LIBTEST_SINGLETON_WEIGHTS = (
     ("tests::window_buttons::linux_window_buttons_leave_the_page_with_", 170),
     ("adapters::history::same_page_tests::no_order_of_visits_", 170),
     ("coordinator::quit::saving::tests::answers::a_yes_that_waits_for_a_rejected_update_", 170),
+    ("tests::viewless_page_focus_walk::a_page_switched_to_gets_the_keyboard_once_nothing_covers_it_", 160),
     ("tests::titlebar_double_click_targets::double_clicking_any_top_bar_control_high_or_centred_never_zooms", 160),
     ("tests::top_apps_scale::top_apps_keep_their_columns_at_every_fractional_scale", 160),
     ("tests::split_panels::every_panel_keeps_its_size_", 160),
