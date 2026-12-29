@@ -4,6 +4,22 @@ The native app uses Compose, WebView and the Rust mobile core. The default build
 (`com.shivamhwp.ardiarust`), beside the released app. `android-release.yml` ships this app as
 `com.ardia.browser.android`, in place of the older Expo app.
 
+## Page engine
+
+Ardia draws the browser controls in Compose. The shipping app uses Android’s Chromium-based WebView.
+The [embedded Chromium preview](engine/chromium/README.md) uses a separate debug package and profile.
+Android selects the provider, which can receive updates independently of Ardia. This keeps a second
+copy of Chromium out of the APK, but the web features available depend on the phone’s provider.
+
+Chromium Checker can report 131 even on a newer WebView. Its
+[Chromium 132 checks](https://github.com/wavebox/chromium-checker-site/blob/master/src/detector/descriptors.js#L380-L394)
+require [`navigator.devicePosture`, which Android WebView lacks](https://caniwebview.com/features/web-feature-device-posture/).
+The [detector](https://github.com/wavebox/chromium-checker-site/blob/master/src/detector/index.js)
+stops at the version before the first failed check.
+
+Typing `ardia://version` or `chrome://version` in the address field opens the same native About screen.
+These shortcuts don’t expose Chrome’s internal pages or register new links for other apps.
+
 ## Build
 
 From the repository root, run `cd apps/android`, then
