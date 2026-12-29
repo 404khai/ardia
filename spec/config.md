@@ -38,7 +38,21 @@ way there, counts at once. The app watches that file and those links, not the fo
   theme.schema.json    written by the app
 ```
 
-Ardia never creates the folder. `ardia config init` does, or the user does.
+Ardia never creates the folder, except on Windows when it copies files from an earlier version. `ardia config init`
+does, or the user does.
+
+### Files from earlier Windows versions
+
+0.2.47 and earlier read these files from `%APPDATA%\Ardia`. Updating to the web-based versions (0.2.49 to 0.2.50-nightly.1)
+copied them to `%LOCALAPPDATA%\Ardia WebUI\config`. The very first start of today's app copies `config.json`, `hooks.json`
+and `themes/*.json` from there (`crates/ardia-app/src/earlier_config.rs`, #19043):
+
+- A file that is already in today's folder is never replaced. If both old folders have one, the one changed last is
+  copied. The old folders stay as they are.
+- `hooks.json` is copied only if none of its hooks would start a program or command without asking (`spec/automation.md`,
+  Approvals). Otherwise the whole file stays where it is and the log says why, because a hooks runner that is already
+  running would start them at once. Copy it yourself to use it.
+- Later starts copy nothing, so an old `config.json` can't change the settings of an Ardia that is already in use.
 
 ## config.json
 

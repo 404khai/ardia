@@ -67,6 +67,8 @@ Those versions kept everything in `%LOCALAPPDATA%\Ardia WebUI`. The first normal
 - A copy that fails, or waits 30 seconds for an earlier Ardia that is still open, is tried on at most 5 starts, and Ardia
   opens without the data each time. What was done in between is kept aside too once the copy works. Only a copy that
   stopped with a profile half swapped goes on after that. The documents have the same limit.
+- Files written by hand (`config.json`, `hooks.json`, themes) are copied by the very first start only, with their own rules:
+  `spec/config.md`, Files from earlier Windows versions.
 
 ## Updates (GPUI)
 

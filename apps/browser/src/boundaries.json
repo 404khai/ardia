@@ -13,6 +13,7 @@
     "import": "a file or browser profile the user chose to import",
     "earlier-linux-app": "the earlier Linux web UI app's documents in ~/.config/ardia/Default/Ardia, read once when the GPUI app first starts on that profile",
     "earlier-windows-app": "the web-based Windows version's browser profile and documents in %LOCALAPPDATA%\\Ardia WebUI, taken over once at a start of the GPUI app",
+    "earlier-config": "config.json, hooks.json and theme files an earlier Windows version read from %APPDATA%\\Ardia or %LOCALAPPDATA%\\Ardia WebUI\\config, copied once by the very first start",
     "update": "a release manifest, its signature and the package the browser downloaded for the self-updater, trusted only once the release key's signature verifies",
     "extension": "a Chrome extension the user installed, through its manifest read from its install folder",
     "release-list": "GitHub's public API, read unauthenticated by the Android app: the repo's android-v release tags and each release's details, which anyone on the network path or a GitHub outage could make malformed",
@@ -1004,6 +1005,20 @@
         "crates/ardia-app/src/webui_import/tests.rs#fn a_crash_or_failure_at_any_step_loses_nothing_and_the_next_start_finishes_the_import",
         "crates/ardia-app/src/webui_import/tests.rs#fn a_data_folder_that_resolves_into_the_earlier_profile_is_refused_before_anything_changes",
         "scripts/linux/ardia-launch#gpui_skips_launch"
+      ],
+      "detected": false
+    },
+    {
+      "id": "earlier-config:files",
+      "source": "earlier-config",
+      "guard": "earlier_config.rs runs only on the first start of an everyday Windows app: the claimed ardia.lock is still empty, which every start fills, and no scratch or named data folder. It copies config.json, hooks.json and at most 200 themes/<name>.json with a valid theme name, each a regular file of at most 1 MiB in real folders, the themes folder included, so no link is followed. DataDir::create_new never replaces a file and publishes it whole; only on a Windows volume without hard links does it write in place. hooks.json is copied only if it parses without problems and none of its hooks starts a program or command without an approval in Ardia (approval_for), because the ardia hooks runner starts event and scheduled hooks as soon as they are in the file. Copied rules use the same approvals as new ones, and copied config.json goes through the usual config reader. The old folders are only read.",
+      "checks": [
+        "crates/ardia-app/src/earlier_config.rs#fn is_first_start",
+        "crates/ardia-app/src/earlier_config.rs#fn starts_without_asking",
+        "crates/ardia-app/src/earlier_config.rs#fn copy",
+        "crates/ardia-app/src/earlier_config/tests.rs#fn hooks_come_over_only_when_none_would_start_something_without_asking",
+        "crates/ardia-app/src/earlier_config/tests.rs#fn a_file_that_is_there_already_is_never_replaced",
+        "crates/ardia-app/src/earlier_config/tests.rs#fn links_are_never_followed"
       ],
       "detected": false
     },

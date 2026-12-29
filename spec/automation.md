@@ -610,6 +610,10 @@ something new waits.
   approval, `Approvals` is the saved file) and `crates/ardia-app/src/automation_rules.rs` (reading the files, offering and approving
   rules).
 
+- A `hooks.json` from an earlier Windows version is copied only if every hook in it either needs approval here or starts
+  nothing (`spec/config.md`, Files from earlier Windows versions). Event and scheduled hooks have no approval: the runner starts
+  them as soon as they are in the file.
+
 ## Omnibox providers from hooks
 
 `{"name": "jira", "omnibox": {"title": "Jira", "keyword": "j"}, "run": ["~/bin/jira-suggest"]}` (or `"global": true`
