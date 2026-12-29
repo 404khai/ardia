@@ -254,6 +254,7 @@ mod theme_mode;
 mod theme_pad_bursts;
 mod tick_scope;
 mod tile_glyph;
+mod tile_icons;
 mod tile_over_folder;
 mod titlebar_double_click_targets;
 mod toast_frames;
