@@ -70,6 +70,7 @@ These count migration outcomes and retries, so they do not measure unique phones
   those files empty. Only a file that comes back with other contents is removed.
 - Only a sync key that is gone or damaged asks people to set up sync again. A key or `pairing.json` that is there but
   can't be read is tried again each minute, with Connect still on screen in case the pairing never can be.
+  Connecting anyway still retires the old device: its id is taken from the name of its sync key file.
 - Lists of old sync devices are newest first and `SyncPairing.uniqueIds` keeps the first 16, so the oldest are forgotten.
 - Stop Syncing runs in the app's scope, not the page's, and takes turns with connecting and renaming on one lock.
 - Password filling requires a compatible WebView, synced logins and device authentication.
