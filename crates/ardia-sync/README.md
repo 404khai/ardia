@@ -56,7 +56,9 @@ After each sync, all windows take over the pins of the first window whose pins c
 that's only placed in another window is dropped if something else changed in front, and the next sync removes it everywhere
 (#18925). So if a returning pin's tab is only open in another window than the profile's first one, the pin gets a new tab there,
 and all windows get a sleeping copy as usual. Only then does the open tab take the place of its window's copy
-(`open_copies.rs`). It takes over everything the windows compare, so it never counts as a change of its own.
+(`open_copies.rs`). It takes over everything the windows compare, so it never counts as a change of its own. These are two
+writes. If the tab goes to another page in between, it's left alone (#19037). If the second write fails, it stays an ordinary tab
+beside the pin, and no page is lost.
 
 A returning pin takes no tab in a split view, in any window. The split remembers what the tab was when the split was made. Ending
 it would make the tab an ordinary one again, and the pin would be gone. The pin gets a new tab, and the open one stays beside it.

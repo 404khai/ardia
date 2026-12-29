@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 
 use super::homes::{member_home, row_home};
 use super::ids::{Ids, gid, tid};
-use super::open_copies::take_places_of_copies;
+use super::open_copies::{OpenTab, take_places_of_copies};
 use super::removed_pins::LeftOver;
 use super::shared_key::SharedKeys;
 use super::small::arrange_window;
@@ -292,7 +292,7 @@ pub fn apply_pinned(
 pub struct Applied {
     pub state: BrowserState,
     pub changed: bool,
-    pub open_elsewhere: Vec<(String, TabId)>,
+    pub open_elsewhere: Vec<OpenTab>,
 }
 
 pub fn pinned_state(
@@ -382,7 +382,7 @@ pub fn pinned_state(
         let is_free = !shares_tabs && !ids.tab_of_key.contains_key(key);
         is_free && ids.is_back(key) && !copies.iter().any(stays)
     });
-    let mut open_elsewhere: Vec<(String, TabId)> = Vec::new();
+    let mut open_elsewhere: Vec<OpenTab> = Vec::new();
     for (key, copies) in open {
         let mut copies_here = copies.iter().filter_map(|id| s.tabs.get(id));
         let is_free = |t: &Tab| s.split_of(t.id.as_str()).is_none();
@@ -392,7 +392,12 @@ pub fn pinned_state(
         } else {
             kept.shift_remove(&key);
             ids.gets_a_new_tab(&key);
-            open_elsewhere.extend(copies.iter().map(|id| (key.clone(), id.clone())));
+            let tabs = copies.iter().filter_map(|id| s.tabs.get(id));
+            open_elsewhere.extend(tabs.map(|t| OpenTab {
+                key: key.clone(),
+                id: t.id.clone(),
+                url: t.url.clone(),
+            }));
             moved_on.entry(key).or_default().extend(copies);
         }
     }

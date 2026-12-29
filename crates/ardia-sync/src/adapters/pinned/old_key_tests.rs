@@ -298,7 +298,7 @@ fn applied_with(
     records: &[(String, Value)],
     changed: &[String],
     left: &super::removed_pins::LeftOver,
-) -> (BrowserState, Vec<(String, TabId)>) {
+) -> (BrowserState, Vec<super::open_copies::OpenTab>) {
     let scope = scope_of(records);
     let held = || false;
     let records = ApplyRecords::new(&scope, 2, 0, true, &held);
@@ -2079,7 +2079,12 @@ fn a_returning_pin_gets_a_tab_in_front_and_the_open_one_takes_its_copys_place() 
             records.push((format!("{}{key}", super::PIN_ROW), json!(super::ROW)));
         }
         let (applied, open) = applied_with(&s, &records, &changed, &left);
-        assert_eq!(open, [(key.to_owned(), tab.clone())], "{case}");
+        let want = super::open_copies::OpenTab {
+            key: key.to_owned(),
+            id: tab.clone(),
+            url: MAIL.into(),
+        };
+        assert_eq!(open, [want], "{case}");
         let first = settled(applied, &s);
         let next = super::open_copies::take_places_of_copies(&first, &profile, &open);
         let next = next.expect(&case);
