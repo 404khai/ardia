@@ -126,6 +126,8 @@ isn't heard (#13833).
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every
 start deletes picture files that no open or archived tab owns.
+The tab switcher never shows an Incognito tab's picture: its card draws the Incognito eyes, as on iPhone (#19265). The
+picture is for opening the switcher and swiping between tabs.
 
 ## Retrying a download
 
