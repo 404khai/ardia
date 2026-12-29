@@ -17,6 +17,7 @@ import { declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesse
 
 export const REPO = fileURLToPath(new URL("../../", import.meta.url));
 export const REGISTRY = "scripts/ci/kani-suites.json";
+export const PR_BLOCKING_SUITES = new Set(["desktop-transitions", "desktop-transitions-glass", "state"]);
 const EVERY_SUITE = [REGISTRY, "scripts/ci/kani.mjs", "scripts/ci/kani-harnesses.mjs", ".github/workflows/kani.yml"];
 const SLOW_PROOF_SECONDS = 180;
 const STANDALONE_FLAGS = "--edition=2024 -Copt-level=1";
@@ -69,7 +70,7 @@ function closure(names, packages) {
   return [...seen].map((name) => packages.get(name));
 }
 
-const samePackages = (a, b) => (a.workspace ?? ".") === (b.workspace ?? ".") && a.packages?.join() === b.packages?.join();
+const sameTarget = (a, b) => (a.workspace ?? ".") === (b.workspace ?? ".") && a.packages?.join() === b.packages?.join() && a.manifest === b.manifest && a.file === b.file;
 
 function dividePart(suite, harnesses, root) {
   if (suite.proofs) {
@@ -77,7 +78,7 @@ function dividePart(suite, harnesses, root) {
     if (missing.length) throw new Error(`suite ${suite.name} names proofs that don't exist: ${missing.join(", ")}`);
     return { harnesses: harnesses.filter((harness) => suite.proofs.includes(harness.name)), divided: true };
   }
-  const named = readRegistry(root).suites.filter((other) => other.proofs && samePackages(other, suite)).flatMap((other) => other.proofs);
+  const named = readRegistry(root).suites.filter((other) => other.proofs && sameTarget(other, suite)).flatMap((other) => other.proofs);
   return { harnesses: harnesses.filter((harness) => !named.includes(harness.name)), divided: named.length > 0 };
 }
 
@@ -86,7 +87,7 @@ export function suiteHarnesses(suite, root = REPO) {
   if (!suite.packages) {
     const entry = suite.file ?? suite.root;
     const { harnesses, files } = reachableHarnesses(root, entry, cfg);
-    return { harnesses, inputs: [...files, ...(suite.manifest ? [suite.manifest] : [])], directories: [] };
+    return { ...dividePart(suite, harnesses, root), inputs: [...files, ...(suite.manifest ? [suite.manifest] : [])], directories: [] };
   }
   const packages = suitePackages(suite, root);
   const harnesses = suite.packages.flatMap((name) => {
@@ -339,7 +340,8 @@ export async function main([mode, ...args], root = REPO) {
   } else if (mode === "plan") {
     const base = option(args, "--base");
     if (!base && !args.includes("--all")) throw new Error("plan needs --all or --base <ref>");
-    const suites = base ? affectedSuites(git(root, "diff", "--name-only", `${base}...HEAD`), root) : readRegistry(root).suites;
+    let suites = base ? affectedSuites(git(root, "diff", "--name-only", `${base}...HEAD`), root) : readRegistry(root).suites;
+    if (args.includes("--pr-blocking")) suites = suites.filter((suite) => PR_BLOCKING_SUITES.has(suite.name));
     console.log(JSON.stringify(ciJobs(suites)));
   } else if (mode === "run" && args[0]) {
     const named = args.slice(0, args.findIndex((arg) => arg.startsWith("--")) >>> 0);

@@ -34,7 +34,7 @@ class DevelopmentWebViewEngine(
     internal val appContext: Context = context.applicationContext
     internal val mainHandler = Handler(Looper.getMainLooper())
     internal val scripts = PageScriptSources(appContext.assets)
-    private val mediaKeeper = PageMediaKeeper()
+    internal val mediaKeeper = PageMediaKeeper()
     internal val roster = LivePageRoster<WebViewPage>(liveLimit) { mediaKeeper.kept(SystemClock.uptimeMillis()).alsoKeeping(shownPage.visible() + inUse.ids) }
     var onPageMedia: ((Map<String, Any?>) -> Unit)? = null
     private var hostActivity: Context? = null
@@ -248,6 +248,8 @@ class DevelopmentWebViewEngine(
     }
 
     override fun existing(id: String): Page? = roster.page(id)
+
+    fun loadBehind(id: String, url: String): Boolean = roster.page(id)?.also { it.load(url) }?.also { roster.prime(id) } != null
 
     private val mediaParking = PageMediaParking({ hostActivity() }, { pageSize })
 

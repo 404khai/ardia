@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GATE_ROWS } from "./gate-verdict.mjs";
 import { GPUI_PHASES } from "./gpui-driver.mjs";
-import { findPreviousStable, PAGE_SIZE, previousStable } from "./stable-gate-previous.mjs";
+import { findPreviousStable, githubPages, PAGE_SIZE, previousStable } from "./stable-gate-previous.mjs";
 import "../../lib/scratch-git.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -286,13 +286,13 @@ test("INT or TERM from the lock stops the running bench's whole group, sweeps it
       });
       let stderr = "";
       gate.stderr.on("data", (d) => (stderr += d));
-      const exited = new Promise((resolve) => gate.on("exit", (status, how) => resolve({ status, how })));
+      const closed = new Promise((resolve) => gate.on("close", (status, how) => resolve({ status, how })));
       for (let i = 0; i < 200 && !existsSync(roundPid); i++) await new Promise((r) => setTimeout(r, 100));
       assert.ok(existsSync(roundPid), `${signal}: round 1 never started: ${stderr}`);
       const bench = Number(readFileSync(roundPid, "utf8").trim());
       assert.ok(alive(bench), `${signal}: the bench isn't running`);
       gate.kill(signal);
-      const { status } = await exited;
+      const { status } = await closed;
       assert.equal(status, code, `${signal}: ${stderr}`);
       assert.ok(!alive(bench), `${signal}: the bench (pid ${bench}) still runs after the gate exited`);
       assert.match(stderr, new RegExp(`stopped by ${signal}; the bench and its app instances are gone`));
@@ -353,4 +353,11 @@ test("a failed preparation names the reason in its last line and leaves nothing 
     assert.equal(existsSync(join(out, "prep/ready")), false);
   });
   withGate({ ...DMGS, args: (c) => [c.candidate, "--only-prepare", "--prepared"] }, ({ run, log }) => assert.equal(run.status, 64, log));
+});
+
+test("a refusal from GitHub whose body stays open is let go, so it can't keep the gate waiting (#19083)", async (t) => {
+  let letGo = 0;
+  t.mock.method(globalThis, "fetch", async () => new Response(new ReadableStream({ cancel: () => void letGo++ }), { status: 403 }));
+  await assert.rejects(githubPages("ardia-browser/ardia", "")(1), /GitHub answered 403 for page 1/);
+  assert.equal(letGo, 1);
 });

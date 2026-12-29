@@ -17,7 +17,7 @@ pub(super) struct Menus {
 impl MockUiHost {
     #[cfg(feature = "preview")]
     pub fn enable_preview_popups(&self) {
-        self.recorded.lock().menus.preview_popups = crate::platform::Platform::current().is_mac();
+        self.recorded.lock().menus.preview_popups = platform::SHOWS_POPUPS;
     }
 
     pub fn set_menu_pick(&self, pick: Option<Option<String>>) {
@@ -27,6 +27,14 @@ impl MockUiHost {
     #[cfg(test)]
     pub(crate) fn set_arc_themes(&self, themes: Vec<crate::host::ArcThemeChoice>) {
         self.recorded.lock().arc_themes = themes;
+    }
+
+    pub fn set_native_popovers(&self, on: bool) {
+        *self.native_popovers.lock() = on.then_some(true);
+    }
+
+    pub fn set_native_popovers_loading(&self, loading: bool) {
+        *self.native_popovers.lock() = Some(!loading);
     }
 
     pub fn hold_menus(&self) {

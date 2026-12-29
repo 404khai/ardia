@@ -4,10 +4,14 @@ use std::{path::PathBuf, sync::Arc, time::Duration};
 use parking_lot::{Mutex, RwLock};
 use serde_json::{Value, json};
 
+mod backend;
 mod capture_fixtures;
+mod chosen_files;
+mod downloads;
 mod extension_tabs;
 mod leaving;
 pub mod navigation;
+mod new_browser;
 mod page_chrome;
 mod services;
 mod sleep;
@@ -16,9 +20,7 @@ use crate::BrowserEngine;
 use crate::commands::*;
 use crate::error::{EngineError, EngineResult};
 use crate::events::{EngineEvent, EventBus, PromptKey};
-use crate::policy::{
-    ArmedPanel, DefaultPolicy, FileChooserAsk, FilePanelAsk, HostPolicy, NewBrowserWindow,
-};
+use crate::policy::{ArmedPanel, DefaultPolicy, FileChooserAsk, FilePanelAsk, HostPolicy};
 use crate::reply::{Reply, Responder};
 use crate::services::SecretValue;
 use crate::types::*;
@@ -63,6 +65,7 @@ pub enum MockCall {
     RefuseOffer(String),
     AppWindowClosed(u64),
     PagesPeekingOtherSites(Vec<EngineTabId>),
+    OfferPage(EngineWindowId, Option<(String, String)>),
     LinkKeys {
         peek: String,
         split: String,
@@ -125,12 +128,16 @@ struct MockState {
     windows: BTreeMap<EngineWindowId, MockWindow>,
     tabs: BTreeMap<EngineTabId, MockTab>,
     calls: Vec<MockCall>,
+    clipboard: Option<backend::MockClipboard>,
     scroll_observer: bool,
     auto_pip: bool,
     pip_close_pauses_video: bool,
     forced_adoptions: HashMap<EngineTabId, Adoption>,
     held_closes: HashSet<EngineTabId>,
+    going_tabs: HashSet<EngineTabId>,
     held_window_closes: HashSet<EngineWindowId>,
+    agreed_closes: Vec<(EngineTabId, i32)>,
+    keep_alive: Option<&'static str>,
     unlistable_windows: HashSet<EngineWindowId>,
     video_upscaling: bool,
     pages_pick_display_media: bool,
@@ -142,9 +149,11 @@ struct MockState {
     extension_popups: BTreeMap<String, String>,
     side_panels_on_action_click: HashSet<String>,
     no_extension_views: bool,
+    ended_popup: Option<ExtensionViewKind>,
     tabs_without_side_panels: HashSet<EngineTabId>,
     leave_prompts: BTreeMap<EngineTabId, LeaveAsker>,
     chosen_files: Vec<PathBuf>,
+    held_files: Option<Reply<Vec<PathBuf>>>,
     refuses_popup_windows: bool,
     refused_captures: HashSet<EngineTabId>,
     gone_frames: HashSet<String>,
@@ -159,7 +168,10 @@ struct MockState {
     lacks_sleep_if_unused: bool,
     redirects: HashMap<String, String>,
     profile_info_errors: HashMap<EngineProfileId, EngineError>,
+    page_offer_error: Option<EngineError>,
     idle_unload_error: Option<EngineError>,
+    kept_data: Vec<BrowsingDataKind>,
+    forgotten_downloads: Vec<String>,
     defer_tab_opens: bool,
     opening_tabs: HashMap<EngineTabId, (i32, Vec<EngineEvent>)>,
     defer_component_loads: bool,
@@ -488,29 +500,6 @@ impl MockBrowserEngine {
         engine
     }
 
-    pub fn reporting(self, backend: EngineBackend) -> Self {
-        self.report_backend(backend);
-        self
-    }
-
-    pub fn report_backend(&self, backend: EngineBackend) {
-        *self.reported_backend.write() = backend;
-    }
-
-    fn install_builtin_services(&self) {
-        let empty_folder = |title: &str| json!({ "id": title, "title": title, "children": [] });
-        let tree = json!({ "bar": empty_folder("Bookmarks Bar"), "other": empty_folder("Other Bookmarks") });
-        self.set_service_handler("ac_bookmarks_tree", move |_, _| Ok(tree.clone()));
-        self.set_service_handler("ac_bookmarks_watch", |_, _| Ok(json!({ "ok": true })));
-        self.set_service_handler("ac_history_query", |_, _| Ok(json!({ "entries": [] })));
-        self.set_service_handler("ac_history_watch", |_, _| Ok(json!({ "ok": true })));
-        self.set_service_handler("ac_downloads_list", |_, _| Ok(json!({ "downloads": [] })));
-        self.set_service_handler("ac_extensions_list", |_, _| Ok(json!({ "extensions": [] })));
-        self.set_service_handler("ac_search_engines_list", |_, _| {
-            Ok(json!({ "list": { "engines": [] } }))
-        });
-    }
-
     pub fn set_service_handler(
         &self,
         name: &str,
@@ -565,9 +554,11 @@ impl MockBrowserEngine {
     }
 
     pub fn profile_loaded_at(&self, path: &str) -> bool {
-        self.state.lock().profiles.values().any(|profile| {
-            !profile.info.destroyed && !profile.released && profile.info.path == path
-        })
+        self.state
+            .lock()
+            .profiles
+            .values()
+            .any(|profile| !profile.info.destroyed && !profile.released && profile.is_at(path))
     }
 
     pub fn set_profile_root(&self, root: impl Into<String>) {
@@ -669,10 +660,6 @@ impl MockBrowserEngine {
                 .insert(extension_id.to_owned(), url.to_owned()),
             None => state.extension_popups.remove(extension_id),
         };
-    }
-
-    pub fn set_extension_views_unsupported(&self, unsupported: bool) {
-        self.state.lock().no_extension_views = unsupported;
     }
 
     pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
@@ -896,8 +883,8 @@ impl MockBrowserEngine {
         self.state.lock().refuses_popup_windows = refuse;
     }
 
-    pub fn refuse_terminate_answers(&self, refuse: bool) {
-        self.state.lock().refuses_terminate_answers = refuse;
+    pub fn set_page_offer_error(&self, error: Option<EngineError>) {
+        self.state.lock().page_offer_error = error;
     }
 
     pub fn refuse_prompt_answers(&self, refuse: bool) {
@@ -906,10 +893,6 @@ impl MockBrowserEngine {
 
     pub fn refuse_download_answers(&self, refuse: bool) {
         self.state.lock().refuses_download_answers = refuse;
-    }
-
-    pub fn set_chosen_files(&self, paths: impl IntoIterator<Item = PathBuf>) {
-        self.state.lock().chosen_files = paths.into_iter().collect();
     }
 
     pub fn emit(&self, event: EngineEvent) {
@@ -1083,37 +1066,6 @@ impl MockBrowserEngine {
         Ok(())
     }
 
-    pub fn simulate_new_browser(
-        &self,
-        profile: Option<EngineProfileId>,
-        kind: NewBrowserKind,
-    ) -> Option<EngineWindowId> {
-        let policy = self.policy.read().clone();
-        let decision = policy.new_browser_window(profile, kind);
-        let window = match decision {
-            NewBrowserWindow::Refuse => return None,
-            NewBrowserWindow::Use(window) => {
-                return self
-                    .state
-                    .lock()
-                    .windows
-                    .get(&window)
-                    .filter(|w| !w.closed)
-                    .map(|_| window);
-            }
-            NewBrowserWindow::Create => self
-                .state
-                .lock()
-                .add_window(Rect::new(0.0, 0.0, 1360.0, 860.0)),
-        };
-        self.bus.publish(EngineEvent::WindowCreatedByEngine {
-            window,
-            profile,
-            kind,
-        });
-        Some(window)
-    }
-
     pub fn simulate_window_close_request(&self, window: EngineWindowId) -> bool {
         let policy = self.policy.read().clone();
         let close = policy.window_should_close(window);
@@ -1250,7 +1202,7 @@ impl BrowserEngine for MockBrowserEngine {
         let state = self.state.lock();
         Ok(match query {
             EngineQuery::ChromiumVersion => json!("0.0.0.0-mock"),
-            EngineQuery::KeepAliveState => json!(if state.started { "mock" } else { "" }),
+            EngineQuery::KeepAliveState => json!(state.keep_alive_state()),
             EngineQuery::PictureInPictureCloses => json!(""),
             EngineQuery::VideoUpscalingState => json!({ "enabled": state.video_upscaling }),
             EngineQuery::DesktopCaptureAudio => json!({ "system": false, "application": false }),
@@ -1258,6 +1210,13 @@ impl BrowserEngine for MockBrowserEngine {
             EngineQuery::NativeDisplayPicker => json!(state.native_display_picker),
             EngineQuery::TestExternalLaunches | EngineQuery::TestChooserEvents => json!([]),
         })
+    }
+
+    fn offer_page(&self, window: EngineWindowId, page: Option<(&str, &str)>) -> EngineResult<()> {
+        let page = page.map(|(url, title)| (url.to_owned(), title.to_owned()));
+        let mut state = self.state.lock();
+        state.calls.push(MockCall::OfferPage(window, page));
+        state.page_offer_error.clone().map_or(Ok(()), Err)
     }
 
     fn set_pages_peeking_other_sites(&self, pages: &[EngineTabId]) -> EngineResult<()> {
@@ -1370,7 +1329,11 @@ impl BrowserEngine for MockBrowserEngine {
         if let Some(profile) = state.profiles.get_mut(&id) {
             profile.released = false;
         }
-        Reply::ok(id)
+        drop(state);
+        let kind = crate::mock_gate::HeldKind::LoadProfile {
+            folder: directory_name.to_owned(),
+        };
+        self.gate.pass(kind, Reply::ok(id))
     }
 
     fn off_the_record_profile(&self, profile: EngineProfileId) -> Reply<EngineProfileId> {
@@ -1513,7 +1476,9 @@ impl BrowserEngine for MockBrowserEngine {
         state
             .calls
             .push(MockCall::ClearBrowsingData(profile, kinds.to_vec()));
-        if kinds.contains(&BrowsingDataKind::History) {
+        if kinds.contains(&BrowsingDataKind::History)
+            && !state.kept_data.contains(&BrowsingDataKind::History)
+        {
             let cutoff_all = since_ms.is_none();
             for tab in state
                 .tabs
@@ -1527,7 +1492,11 @@ impl BrowserEngine for MockBrowserEngine {
                 tab.info.can_go_forward = false;
             }
         }
-        Reply::ok(())
+        let dir = state.profile(profile).map(|p| p.info.path.clone());
+        let answer = state.answer_clear(kinds);
+        drop(state);
+        self.clear_ended_downloads(&dir.unwrap_or_default(), kinds, since_ms);
+        self.held_clear("clearBrowsingData", Reply::ready(answer))
     }
 
     fn clear_container(
@@ -1548,11 +1517,13 @@ impl BrowserEngine for MockBrowserEngine {
             kinds.to_vec(),
             origin.map(str::to_owned),
         ));
-        Reply::ok(())
+        drop(state);
+        self.held_clear("container_clear", Reply::ok(()))
     }
 
     fn delete_container(&self, profile: EngineProfileId, container: &str) -> Reply<()> {
-        Reply::ready(self.answer_container_delete(profile, container))
+        let answer = self.answer_container_delete(profile, container);
+        self.held_clear("container_delete", Reply::ready(answer))
     }
 
     fn app_window_closed(&self, native: u64) {
@@ -1644,6 +1615,13 @@ impl BrowserEngine for MockBrowserEngine {
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();
+                    if tabs.iter().any(|tab| state.held_closes.contains(tab)) {
+                        state.calls.push(MockCall::Window(window, command));
+                        drop(state);
+                        self.bus
+                            .publish(EngineEvent::WindowCloseCancelled { window });
+                        return Ok(());
+                    }
                     let asking = tabs.iter().copied().find(|tab| {
                         state
                             .tabs
@@ -1721,7 +1699,7 @@ impl BrowserEngine for MockBrowserEngine {
                 "host extension views: this engine has no popup surface",
             ));
         }
-        if !url.starts_with("chrome-extension://") {
+        if !url.starts_with("chrome-extension://") || self.state.lock().ended_popup == Some(kind) {
             return Ok(None);
         }
         let mut events = Vec::new();
@@ -1733,7 +1711,7 @@ impl BrowserEngine for MockBrowserEngine {
                 window,
                 url,
                 profile,
-                kind == ExtensionViewKind::Popup,
+                matches!(kind, ExtensionViewKind::Popup { .. }),
                 &mut events,
             );
             state.tab(tab)?.info.temporary = true;
@@ -1938,7 +1916,11 @@ impl BrowserEngine for MockBrowserEngine {
     }
 
     fn tab_info(&self, tab: EngineTabId) -> EngineResult<TabInfo> {
-        Ok(self.state.lock().tab(tab)?.info.clone())
+        let mut state = self.state.lock();
+        if state.going_tabs.contains(&tab) {
+            return Err(EngineError::UnknownTab(tab));
+        }
+        Ok(state.tab(tab)?.info.clone())
     }
 
     fn native_view_handle(&self, tab: EngineTabId) -> EngineResult<NativeView> {
@@ -2050,6 +2032,9 @@ impl BrowserEngine for MockBrowserEngine {
                 }
                 TabCommand::Focus => events.push(EngineEvent::FocusGained { tab }),
                 TabCommand::Close if state.held_closes.contains(&tab) => {}
+                TabCommand::CloseNow if state.held_closes.contains(&tab) => {
+                    state.going_tabs.insert(tab);
+                }
                 TabCommand::Close | TabCommand::CloseNow if state.closes_after_answer(tab) => {}
                 TabCommand::Close | TabCommand::CloseNow => state.remove_tab(tab, &mut events),
                 TabCommand::Find { text, .. } => {
@@ -2435,6 +2420,10 @@ impl BrowserEngine for MockBrowserEngine {
             .collect())
     }
 
+    fn run_extension_shortcut(&self, _: EngineTabId, _: PressedKey) -> EngineResult<bool> {
+        Ok(false)
+    }
+
     fn side_panel_url(&self, tab: EngineTabId, extension_id: &str) -> EngineResult<Option<String>> {
         let mut state = self.state.lock();
         state.tab(tab)?;
@@ -2464,6 +2453,11 @@ impl BrowserEngine for MockBrowserEngine {
         self.gate.pass(kind, reply)
     }
 
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
+        self.state.lock().agreed_closes.push((tab, document));
+        self.close_now(tab)
+    }
+
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {
         let mut state = self.state.lock();
         let asks_already = state.leave_prompts.contains_key(&tab);
@@ -2487,7 +2481,7 @@ impl BrowserEngine for MockBrowserEngine {
             return Reply::err(error);
         }
         state.calls.push(MockCall::ChooseFilesToOpen(window));
-        Reply::ok(std::mem::take(&mut state.chosen_files))
+        state.answer_chosen_files()
     }
 
     fn enter_pip(&self, tab: EngineTabId, click_time: f64) -> Reply<PipEntry> {
@@ -2643,6 +2637,7 @@ impl BrowserEngine for MockBrowserEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::policy::NewBrowserWindow;
     use futures::executor::block_on;
 
     fn engine_with_window() -> (MockBrowserEngine, EngineWindowId, EngineProfileId) {
@@ -2922,6 +2917,13 @@ mod tests {
         );
         assert!(entries.last().unwrap().current);
         assert!(!engine.tab_info(tab).unwrap().can_go_forward);
+        let history = [BrowsingDataKind::History];
+        for (kept, left) in [(&history[..], 3), (&[][..], 1)] {
+            engine.keep_data(kept);
+            let cleared = block_on(engine.clear_browsing_data(profile, &history, None));
+            assert_eq!(cleared.is_ok(), kept.is_empty());
+            assert_eq!(engine.navigation_entries(tab).unwrap().len(), left);
+        }
     }
 
     #[test]
@@ -3073,6 +3075,26 @@ mod tests {
             Err(EngineError::UnknownProfile(work))
         );
         assert!(delete("Default").is_err());
+    }
+
+    #[test]
+    fn a_profile_is_found_however_its_path_is_joined() {
+        let engine = MockBrowserEngine::started();
+        block_on(engine.load_profile("Work")).unwrap();
+        engine.set_profile_root("/mock/data");
+        let joined = PathBuf::from("/mock/data").join("Work");
+        let joined = joined.to_string_lossy();
+        for path in [&*joined, "/mock/data/Work", "/mock//data/Work/"] {
+            assert!(engine.profile_loaded_at(path), "{path}");
+        }
+        for other in [
+            "/mock/data",
+            "/mock/data/work",
+            "/mock/data/Work/OTR",
+            "Work",
+        ] {
+            assert!(!engine.profile_loaded_at(other), "{other}");
+        }
     }
 
     #[test]

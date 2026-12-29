@@ -1,9 +1,11 @@
 use super::{CommandPanel, HostsCache, IndexCache, IndexKey, IndexedState};
 use super::{OpenTabRow, PanelKey};
 use crate::primitives::text_input::Edit;
+use crate::window::browser_window::BrowserWindowView;
 use ardia_profile::expect::{self, Kind};
 use ardia_profile::gate::{Gate, Held, hold};
 use ardia_state::history::History;
+use ardia_state::tab_share::command_bar_tabs;
 use ardia_state::{BrowserState, TabId, WindowId};
 use std::sync::{Arc, OnceLock};
 
@@ -18,6 +20,7 @@ pub(super) struct PendingIndex {
     submit: SubmitWait,
     pub selection: Option<usize>,
     pub keyword: Option<ardia_state::omnibox::site_search::KeywordBySpace>,
+    pub spaces: Vec<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -78,11 +81,10 @@ impl Build {
 pub(super) fn tab_rows<'a>(
     state: &'a BrowserState,
     profile: &'a ardia_state::ProfileId,
+    window: &'a WindowId,
 ) -> impl Iterator<Item = OpenTabRow<'a>> {
-    state
-        .tabs
-        .values()
-        .filter(move |tab| &tab.profile_id == profile && !tab.live.peek)
+    std::iter::once_with(move || command_bar_tabs(state, profile, window))
+        .flatten()
         .map(|tab| OpenTabRow {
             id: &tab.id,
             url: &tab.url,
@@ -160,6 +162,26 @@ impl IndexedState {
     fn build(state: &BrowserState, profile: &ardia_state::ProfileId) -> Self {
         Self {
             index: Arc::new(state.suggestion_index(profile)),
+        }
+    }
+}
+
+impl BrowserWindowView {
+    pub(crate) fn warm_active_index(&mut self, switched: bool, cx: &mut gpui::Context<Self>) {
+        let open = self.panel.is_open();
+        if self.removed || (!open && self.state.focus_order.first() != Some(&self.window_id)) {
+            self.panel.profile_warmup = None;
+        } else if switched && !open {
+            self.panel.profile_warmup = Some(cx.spawn(async move |this, cx| {
+                let delay = std::time::Duration::from_secs_f32(crate::swipe_pager::SETTLE_RESPONSE);
+                cx.background_executor().timer(delay).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.panel.profile_warmup = None;
+                    view.warm_active_index(false, cx);
+                });
+            }));
+        } else if open || self.panel.profile_warmup.is_none() {
+            self.panel.warm_index(&self.state, &self.window_id, cx);
         }
     }
 }
@@ -265,17 +287,6 @@ impl CommandPanel {
         (cache, stale)
     }
 
-    pub(crate) fn warm_active_index(
-        &mut self,
-        state: &BrowserState,
-        window: &WindowId,
-        cx: &gpui::App,
-    ) {
-        if self.open || state.focus_order.first() == Some(window) {
-            self.warm_index(state, window, cx);
-        }
-    }
-
     pub(crate) fn warm_index(&mut self, state: &BrowserState, window: &WindowId, cx: &gpui::App) {
         static PREWARM: std::sync::Once = std::sync::Once::new();
         PREWARM.call_once(|| {
@@ -292,7 +303,7 @@ impl CommandPanel {
             self.session.prepare(
                 &indexed.index,
                 &state.tabs,
-                tab_rows(state, &profile),
+                tab_rows(state, &profile, window),
                 Self::switch_exempt(&self.came_from, state, window),
             );
         }
@@ -314,6 +325,7 @@ impl CommandPanel {
         small_now: bool,
         cx: &gpui::App,
     ) -> Option<IndexedState> {
+        self.profile_warmup = None;
         let input = self.input.downgrade();
         let (cache, old) = self.prepare_index(state, window);
         if let Some(old) = old {
@@ -449,6 +461,78 @@ fn origin_holds(origin: &super::CommandTOrigin, state: &BrowserState, window: &W
 #[cfg(test)]
 mod build_tests {
     use super::*;
+
+    #[gpui::test]
+    fn a_closed_bar_warms_only_the_profile_where_switching_stops(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::Browser;
+        use ardia_state::{Action, NewTab};
+        use std::time::Duration;
+
+        let browser = Browser::open(cx);
+        let home = browser.profile();
+        browser.create_profile(cx, "Work", None);
+        let work = browser
+            .state()
+            .profile_order
+            .iter()
+            .find(|p| **p != home)
+            .unwrap()
+            .clone();
+        browser.act(
+            cx,
+            Action::NewTab {
+                window: browser.window.clone(),
+                tab: NewTab {
+                    profile: Some(work.clone()),
+                    url: Some("https://work.test/".into()),
+                    background: true,
+                    ..NewTab::default()
+                },
+            },
+        );
+        browser.update(cx, |view, _, cx| view.warm_active_index(false, cx));
+        cx.run_until_parked();
+        let cached = |cx: &mut gpui::TestAppContext| {
+            browser.view(cx, |view| {
+                assert!(!view.panel.is_open());
+                let cache = view.panel.index.as_ref().unwrap();
+                assert!(cache.data.get().is_some());
+                (cache.key.profile.clone(), Arc::as_ptr(&cache.data))
+            })
+        };
+        let before = cached(cx);
+        assert_eq!(before.0, home);
+        browser.switch_profile(cx, &work);
+        assert_eq!(cached(cx), before);
+        cx.executor().advance_clock(Duration::from_millis(150));
+        browser.switch_profile(cx, &home);
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.run_until_parked();
+        assert!(browser.view(cx, |v| v.panel.profile_warmup.is_some()));
+        cx.executor().advance_clock(Duration::from_millis(150));
+        cx.run_until_parked();
+        assert_eq!(cached(cx), before);
+        assert!(browser.view(cx, |v| v.panel.profile_warmup.is_none()));
+
+        browser.switch_profile(cx, &work);
+        browser.act(
+            cx,
+            Action::RecordVisit {
+                profile: work.clone(),
+                url: "https://fresh.test/".into(),
+                title: "Fresh".into(),
+                favicon: None,
+            },
+        );
+        assert_eq!(cached(cx), before);
+        cx.executor().advance_clock(Duration::from_millis(300));
+        cx.run_until_parked();
+        assert_eq!(cached(cx).0, work);
+        browser.view(cx, |v| {
+            let data = v.panel.index.as_ref().unwrap().data.get().unwrap();
+            assert!(data.index.has_host("fresh.test"));
+        });
+    }
 
     #[test]
     fn a_build_keys_wait_for_never_stays_at_low_priority() {

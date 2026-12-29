@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { requirePackage } from "../lib/packages.cjs";
 import { cfgHolds, declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesses.mjs";
-import { REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles } from "./kani.mjs";
+import { PR_BLOCKING_SUITES, REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles } from "./kani.mjs";
 
 const YAML = requirePackage("yaml");
 
@@ -215,6 +215,43 @@ test("a divided package runs every proof once, and a new one joins the part that
   assert.throws(() => suiteHarnesses({ ...suites[0], proofs: ["proofs::renamed"] }, root), /names proofs that don't exist: proofs::renamed/);
 });
 
+test("a divided proof crate runs every proof once, and another crate's parts don't affect it", (t) => {
+  const crate = (name) => ({ manifest: `crates/${name}/proofs/Cargo.toml`, root: `crates/${name}/proofs/lib.rs` });
+  const suites = [
+    { name: "a-slow", ...crate("a"), proofs: ["slow"] },
+    { name: "a", ...crate("a") },
+    { name: "b", ...crate("b") },
+    { name: "c", file: "c.rs" },
+  ];
+  const files = ["crates/a/proofs/lib.rs", "crates/b/proofs/lib.rs", "c.rs"];
+  const root = tree(t, {
+    [REGISTRY]: JSON.stringify({ suites }),
+    ...Object.fromEntries(files.map((file) => [file, proof("slow") + proof("quick")])),
+  });
+  const parts = suites.map((suite) => suiteHarnesses(suite, root));
+  assert.deepEqual(parts.map(({ harnesses }) => harnesses.map((found) => found.name)), [["slow"], ["quick"], ["slow", "quick"], ["slow", "quick"]]);
+  assert.deepEqual(parts.map(({ divided }) => divided), [true, true, false, false]);
+  assert.deepEqual(checkCoverage(root, files).problems, []);
+  assert.throws(() => suiteHarnesses({ ...suites[0], proofs: ["renamed"] }, root), /names proofs that don't exist: renamed/);
+});
+
+test("each divided crate in the registry runs every proof in exactly one part", () => {
+  const { suites } = readRegistry();
+  const divided = [
+    ["crates/ardia-ui/proofs/lib.rs", ["desktop-transitions-glass", "desktop-transitions"]],
+    ["crates/ardia-state/src/lib.rs", ["state-windows", "state"]],
+    ["crates/ardia-engine-ipc/src/lib.rs", ["engine-ipc-pool", "engine-ipc"]],
+  ];
+  assert.deepEqual(suites.filter((suite) => suite.proofs).map((suite) => suite.name).sort(), divided.map(([, [named]]) => named).sort());
+  for (const [entry, parts] of divided) {
+    const all = reachableHarnesses(REPO, entry).harnesses.map((found) => found.name);
+    const ran = parts.flatMap((name) => suiteHarnesses(suites.find((suite) => suite.name === name)).harnesses.map((found) => found.name));
+    assert.deepEqual(ran.sort(), all.sort(), entry);
+    assert.equal(new Set(ran).size, ran.length, `${entry} runs a proof twice`);
+    assert.deepEqual(affectedSuites([entry]).map((suite) => suite.name).filter((name) => parts.includes(name)), parts);
+  }
+});
+
 test("a part asks Kani for exactly its own proofs", () => {
   const { args } = kaniCommand({ name: "slow", packages: ["ardia-a"] }, { exact: ["proofs::slow", "proofs::other"] });
   assert.deepEqual(args.slice(args.indexOf("--exact")), ["--exact", "--harness", "proofs::slow", "--harness", "proofs::other"]);
@@ -235,10 +272,12 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   assert.equal(workflow.env.KANI_VERSION, readRegistry().kani);
   assert.ok(workflow.on.schedule.length, "every suite runs on a schedule");
   const planCheckouts = workflow.jobs.plan.steps.filter((step) => String(step.uses).startsWith("actions/checkout@"));
-  assert.equal(planCheckouts.length, 2, "plan uses sparse checkout on pull_request and full checkout on schedule/dispatch");
-  const prCheckout = planCheckouts.find((step) => step.if === "github.event_name == 'pull_request'");
+  assert.equal(planCheckouts.length, 3, "plan uses sparse checkout on pull_request, full checkout on schedule/dispatch, and the default branch's reuse scripts on pull_request");
+  const [prCheckout, reuseCheckout] = planCheckouts.filter((step) => step.if === "github.event_name == 'pull_request'");
   const fullCheckout = planCheckouts.find((step) => step.if === "github.event_name != 'pull_request'");
-  assert.ok(prCheckout && fullCheckout);
+  assert.ok(prCheckout && fullCheckout && reuseCheckout);
+  assert.deepEqual([prCheckout.with.ref, prCheckout.with.path], [undefined, undefined]);
+  assert.deepEqual([reuseCheckout.with.ref, reuseCheckout.with.path], ["${{ github.event.repository.default_branch }}", "default-branch"]);
   assert.equal(prCheckout.with["fetch-depth"], 2);
   assert.equal(prCheckout.with.filter, "blob:none");
   assert.equal(prCheckout.with["sparse-checkout-cone-mode"], false);
@@ -295,6 +334,12 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   assert.ok(targetSave, "configured suites save their lean target cache on main");
   assert.match(String(targetSave.if), /matrix\.job\.save_target_cache/);
   assert.match(String(targetSave.if), /github\.ref == 'refs\/heads\/main'/);
+  const cargoSave = proveSteps.findIndex((step) => String(step.uses).startsWith("actions/cache/save@") && String(step.with.key).startsWith("kani-cargo-"));
+  const fetchAll = proveSteps[cargoSave - 1];
+  assert.match(fetchAll.run, /^cargo fetch --locked\ncargo fetch --locked --manifest-path packages\/core-rs\/Cargo\.toml$/m, "the job that saves the crates holds both lockfiles' crates");
+  assert.equal(fetchAll.if, proveSteps[cargoSave].if);
+  const cratesSavedBy = String(fetchAll.if).match(/matrix\.job\.name == '([^']+)'/)?.[1];
+  assert.ok(ciJobs(readRegistry().suites).some((job) => job.name === cratesSavedBy), "one job saves the crates, so a small suite can't win the key with its own few");
   const install = proveSteps.find((step) => step.name === "Install Kani");
   assert.equal(install.if, "steps.kani-cache.outputs.cache-hit != 'true'");
   const suites = readRegistry().suites;
@@ -302,14 +347,13 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
     const { args } = kaniCommand(suite);
     return args[args.indexOf("--target-dir") + 1];
   };
-  const stateSuite = suites.find((suite) => suite.name === "state");
-  const stateWindowsSuite = suites.find((suite) => suite.name === "state-windows");
-  assert.equal(targetArg(stateWindowsSuite), targetArg(stateSuite));
   const jobsByName = new Map(ciJobs(suites).map((job) => [job.name, job]));
-  assert.equal(jobsByName.get("state").target_cache, "state");
-  assert.equal(jobsByName.get("state").save_target_cache, true);
-  assert.equal(jobsByName.get("state-windows").target_cache, "state");
-  assert.equal(jobsByName.get("state-windows").save_target_cache, false);
+  for (const [part, rest] of [["desktop-transitions-glass", "desktop-transitions"], ["state-windows", "state"], ["engine-ipc-pool", "engine-ipc"]]) {
+    const [partSuite, restSuite] = [part, rest].map((name) => suites.find((suite) => suite.name === name));
+    assert.equal(targetArg(partSuite), targetArg(restSuite));
+    assert.deepEqual([jobsByName.get(rest).target_cache, jobsByName.get(rest).save_target_cache], [rest, true]);
+    assert.deepEqual([jobsByName.get(part).target_cache, jobsByName.get(part).save_target_cache], [rest, false]);
+  }
   assert.equal(jobsByName.get("sync-merge").target_cache, "sync-merge");
   assert.equal(jobsByName.get("sync-merge").save_target_cache, true);
   assert.equal(jobsByName.get("sync-adapters").target_cache, "sync-adapters");
@@ -321,7 +365,7 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   for (const suite of suites.filter((entry) => entry.targetCache)) {
     assert.equal(targetArg(suite), `target/kani/${suite.targetCache}`, `${suite.name} targetDir matches targetCache`);
   }
-  for (const prefix of ["kani-tool-v1-", "kani-cargo-v1-", "kani-target-v1-"]) {
+  for (const prefix of ["kani-tool-v1-", "kani-cargo-v2-", "kani-target-v1-"]) {
     assert.ok(cachesWorkflow.includes(`--drop-prefix ${prefix}`), `caches.yml drops ${prefix}`);
   }
 });
@@ -337,7 +381,10 @@ test("each suite builds one command, and only its own scope", () => {
   const byName = new Map(readRegistry().suites.map((suite) => [suite.name, suite]));
   assert.equal(byName.get("state").jobs, 4);
   assert.equal(byName.get("desktop-transitions").jobs, 4);
+  assert.equal(byName.get("desktop-transitions-glass").jobs, 4);
   assert.equal(byName.get("sync-core").jobs, 4);
+  assert.equal(byName.get("engine-ipc").jobs, 4);
+  assert.equal(byName.get("engine-ipc-pool").jobs, 4);
   assert.equal(byName.get("profile").jobs, 2);
 });
 
@@ -436,4 +483,12 @@ test("runSuites writes summaries and collects all failures in suite order", asyn
   });
   await assert.rejects(run, /^Error: first failed\nsecond failed$/);
   assert.equal(readFileSync(summaryPath, "utf8"), "### first\n### second\n");
+});
+
+test("kani.yml gates non-blocking suites on unlabelled PRs and runs all suites on land, full-ci and schedule", () => {
+  assert.deepEqual([...PR_BLOCKING_SUITES].sort(), ["desktop-transitions", "desktop-transitions-glass", "state"]);
+  const text = readFileSync(join(REPO, ".github/workflows/kani.yml"), "utf8");
+  assert.match(text, /types: \[opened, synchronize, reopened, labeled\]/);
+  assert.match(text, /scope\+=\(--pr-blocking\)/);
+  assert.match(text, /\*'"land"'\* \| \*'"full-ci"'\*\)/);
 });

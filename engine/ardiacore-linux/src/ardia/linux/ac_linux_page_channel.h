@@ -78,11 +78,14 @@ class LinuxPageChannel : public content::WebContentsObserver,
   static LinuxPageChannel* GetOrCreate(content::WebContents* contents);
   void Attach(LinuxPageChannelHooks hooks);
   void Detach();
+  void LetGo();
   base::ListValue SnapshotEvents();
   void PushOptions();
   void RefreshPageConfig();
   LinuxLinkTabMatch MatchLinkTab(std::string_view first_url, std::string_view current_url, bool hidden, int tries,
                                  bool in_place);
+  uint64_t PlainClick() const;
+  static bool TakePlainClick(uint64_t click);
   void Post(const std::string& kind, const std::string& json) override;
   void NotePageScript(const blink::DocumentToken& document, int32_t script_id) override;
   base::CallbackListSubscription AddPageVideoListener(base::RepeatingClosure listener);
@@ -113,6 +116,7 @@ class LinuxPageChannel : public content::WebContentsObserver,
   void RenderFrameHostChanged(content::RenderFrameHost* old_host, content::RenderFrameHost* new_host) override;
   void DidFinishNavigation(content::NavigationHandle* handle) override;
   void PrimaryPageChanged(content::Page& page) override;
+  void DidChangeThemeColor() override;
   void WebContentsDestroyed() override;
   void OnInputEvent(const content::RenderWidgetHost& widget, const blink::WebInputEvent& event,
                     input::InputEventSource source) override;
@@ -123,6 +127,7 @@ class LinuxPageChannel : public content::WebContentsObserver,
 
   content::RenderFrameHostReceiverSet<ardia::linux_page::mojom::PageHost> receivers_;
   std::optional<LinuxPageChannelHooks> hooks_;
+  bool let_go_ = false;
   const uintptr_t surface_;
   std::set<content::RenderWidgetHost*> widgets_;
   bool shell_ = false;

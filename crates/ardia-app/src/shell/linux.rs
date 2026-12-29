@@ -10,6 +10,8 @@ use crate::shell::{Shell, ShellBackend, ShellMode};
 impl ShellBackend for Shell {
     const QUIT_WORDS: (&str, &str) = ("Quit", "quit");
     const SHOW_ONBOARDING_INTRO: bool = false;
+    const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = false;
+    const QUIT_QUESTIONS_ARE_APP_WIDE: bool = false;
 
     fn install_controls(cx: &mut App, _: ShellMode, _: &Arc<AppCoordinator>) {
         ardia_ui::alert::install_prompt_builder(cx);
@@ -25,8 +27,12 @@ impl ShellBackend for Shell {
         crate::host_window::backend::observe(&self.coordinator, window, handle, cx);
     }
 
-    fn utility_placement(_: UtilityWindowKind) -> Option<ardia_ui::UtilityPlacement> {
-        None
+    fn utility_placement(
+        kind: ardia_ui::UtilityWindowKind,
+        data_dir: Option<&std::path::Path>,
+        cx: &App,
+    ) -> Option<ardia_ui::UtilityPlacement> {
+        crate::window_frames::saved_utility_placement(kind, data_dir, false, cx)
     }
 
     fn install_identity(_: &mut App) {}

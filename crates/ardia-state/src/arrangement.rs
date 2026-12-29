@@ -93,6 +93,7 @@ impl Arrangement {
         let (window, profile) = match action {
             Action::MoveTab { tab: id, .. } | Action::SetPin { tab: id, .. } => tab(id),
             Action::MoveTabs { tabs, .. }
+            | Action::MoveTabsBehind { tabs, .. }
             | Action::PinTabs { tabs, .. }
             | Action::DropPinnedRows { tabs, .. }
             | Action::CreateGroup { tabs, .. }
@@ -110,6 +111,7 @@ impl Arrangement {
                 .filter(|(_, profile)| profile == target),
             Action::AddToGroup { group: id, .. }
             | Action::DropIntoGroup { group: id, .. }
+            | Action::MoveIntoFolder { group: id, .. }
             | Action::Ungroup { group: id }
             | Action::MoveGroup { group: id, .. } => group(id),
             _ => None,

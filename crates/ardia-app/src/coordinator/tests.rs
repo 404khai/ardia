@@ -210,6 +210,43 @@ fn a_search_remembers_the_text_field_before_it_takes_the_focus_away() {
 }
 
 #[test]
+fn a_parked_counter_leaves_out_earlier_work_and_counts_all_that_started_since() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (app, _) = plain_app();
+    drop(app.parked_from_here());
+    let (earlier_ends, earlier) = futures::channel::oneshot::channel::<()>();
+    app.spawn_uncounted(async move {
+        let _ = earlier.await;
+    });
+    let mut parked = app.parked_from_here();
+    assert_eq!((parked.poll_earlier(), parked.waiting()), (1, 0));
+    let (mine_ends, mine) = futures::channel::oneshot::channel::<()>();
+    app.spawn_uncounted(async move {
+        let _ = mine.await;
+    });
+    assert_eq!(parked.waiting(), 1, "only what started since");
+    earlier_ends.send(()).expect("it still waits, set aside");
+    assert_eq!(parked.poll_earlier(), 0, "the earlier work ended");
+    assert_eq!(parked.waiting(), 1, "which changes nothing here");
+    mine_ends.send(()).expect("it still waits");
+    assert_eq!(parked.waiting(), 0);
+    let weak = app.weak();
+    let (next_ends, next) = futures::channel::oneshot::channel::<()>();
+    let (first_ends, first) = futures::channel::oneshot::channel::<()>();
+    app.spawn_uncounted(async move {
+        let _ = first.await;
+        let app = weak.upgrade().expect("the app is open");
+        app.spawn_uncounted(async move {
+            let _ = next.await;
+        });
+    });
+    first_ends.send(()).expect("it still waits");
+    assert_eq!(parked.waiting(), 1, "work that ending work started counts");
+    next_ends.send(()).expect("it still waits");
+    assert_eq!(parked.waiting(), 0);
+}
+
+#[test]
 fn find_work_waits_for_the_page_and_runs_in_the_order_it_was_asked() {
     use ardia_engine::mock_gate::HeldKind;
 
@@ -219,7 +256,7 @@ fn find_work_waits_for_the_page_and_runs_in_the_order_it_was_asked() {
     let host: &dyn UiHost = app.as_ref();
     let while_the_page_is_slow = |ask: &dyn Fn()| {
         mock.take_calls();
-        let others = app.poll_parked();
+        let parked = app.parked_from_here();
         mock.gate()
             .hold(|kind| matches!(kind, HeldKind::DevTools { .. }));
         ask();
@@ -232,7 +269,7 @@ fn find_work_waits_for_the_page_and_runs_in_the_order_it_was_asked() {
         assert!(!early, "nothing is searched before the page answers");
         mock.gate().stop_holding();
         mock.gate().release_all();
-        assert!(app.poll_parked() <= others, "nothing is left waiting");
+        assert_eq!(parked.waiting(), 0, "nothing is left waiting");
         let mut work = page_work(&mock);
         work.retain(|step| step != "remember()");
         work
@@ -402,7 +439,7 @@ fn downloading(app: &AppCoordinator, id: &str) {
     .expect("listed");
 }
 
-fn download_questions(app: &AppCoordinator) -> Vec<(u32, bool)> {
+pub(super) fn download_questions(app: &AppCoordinator) -> Vec<(u32, bool)> {
     app.take_effects()
         .into_iter()
         .filter_map(|effect| match effect {
@@ -415,7 +452,7 @@ fn download_questions(app: &AppCoordinator) -> Vec<(u32, bool)> {
         .collect()
 }
 
-fn quitting_app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
+pub(super) fn quitting_app() -> (Arc<AppCoordinator>, Arc<MockBrowserEngine>) {
     let (app, mock) = plain_app();
     open_window(&app, WindowKind::Main, None, None);
     app.pump();
@@ -452,7 +489,7 @@ fn system_quit() -> EngineEvent {
     }
 }
 
-fn system_quit_attempt(command: &str, attempt: &str) -> EngineEvent {
+pub(super) fn system_quit_attempt(command: &str, attempt: &str) -> EngineEvent {
     EngineEvent::MenuCommand {
         command: command.into(),
         arg: Some(attempt.into()),
@@ -467,7 +504,7 @@ fn emit_confirm_downloads(mock: &MockBrowserEngine, window: EngineWindowId, requ
     });
 }
 
-fn emit_overflow(mock: &MockBrowserEngine, base: u64) {
+pub(super) fn emit_overflow(mock: &MockBrowserEngine, base: u64) {
     for n in 0..(ardia_engine::DEFAULT_EVENT_CAPACITY as u64 * 4 + 8) {
         mock.emit(EngineEvent::TabWillClose {
             tab: EngineTabId::from_raw(base + n).expect("tab"),
@@ -479,7 +516,7 @@ fn holds_terminate(app: &Arc<AppCoordinator>) -> bool {
     crate::policy::AppPolicy::new(Arc::downgrade(app), Vec::new()).holds_terminate()
 }
 
-fn terminate_attempts(mock: &MockBrowserEngine) -> Vec<(bool, Option<String>)> {
+pub(super) fn terminate_attempts(mock: &MockBrowserEngine) -> Vec<(bool, Option<String>)> {
     mock.calls()
         .into_iter()
         .filter_map(|call| match call {
@@ -529,7 +566,7 @@ fn background_tab(app: &AppCoordinator, window: &WindowId, url: &str) -> TabId {
     .unwrap()
 }
 
-fn setup_rejected_update(with_copy: bool) -> tempfile::TempDir {
+pub(super) fn setup_rejected_update(with_copy: bool) -> tempfile::TempDir {
     let caches = tempfile::tempdir().unwrap();
     if with_copy {
         let copy = caches.path().join("abc").join("Ardia.app");
@@ -765,6 +802,7 @@ fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
             } else {
                 LinkActivation::Token("external".into())
             },
+            pointer: None,
         });
         app.pump();
         let state = app.store.snapshot();
@@ -1049,6 +1087,179 @@ fn user_and_system_quit_download_prompts_and_plugin_shutdown() {
     emit_confirm_downloads(&mock, window, 8);
     app.pump();
     assert_eq!(download_questions(&app), [(2, true)]);
+}
+
+fn comes_forward(app: &AppCoordinator) -> bool {
+    asking_windows(app).contains(&None)
+}
+
+fn asking_windows(app: &AppCoordinator) -> Vec<Option<WindowId>> {
+    app.take_effects()
+        .into_iter()
+        .filter_map(|effect| match effect {
+            ShellEffect::ComeForwardToAsk { window } => Some(window),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_later_quit_brings_the_page_that_asks_to_the_front_until_it_is_answered() {
+    let (app, mock) = plain_app();
+    let window = open_window(&app, WindowKind::Main, None, None);
+    let tab = background_tab(&app, &window, "https://letter.test/");
+    open_window(&app, WindowKind::Main, None, None);
+    app.pump();
+    let page = app.engine_tab(&tab).expect("bound page");
+    let ask = || {
+        app.request_quit();
+        app.pump();
+        assert_eq!(asking_windows(&app), [], "nothing asks yet");
+        mock.emit(EngineEvent::PageQuestionShown { tab: page });
+        app.pump();
+        app.take_effects();
+        for _ in 0..2 {
+            app.request_quit();
+            assert_eq!(asking_windows(&app), [Some(window.clone())]);
+        }
+    };
+    ask();
+    mock.emit(EngineEvent::QuitCancelled);
+    app.pump();
+    app.take_effects();
+    ask();
+    mock.emit(EngineEvent::TabWillClose { tab: page });
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert_eq!(asking_windows(&app), [], "it was answered with Leave");
+}
+
+#[test]
+fn a_quit_that_waits_for_an_answer_brings_its_question_forward() {
+    let _unanswered = crate::close_warnings::WarningCaptureGuard::new();
+    let (app, mock) = plain_app();
+    open_window(&app, WindowKind::Main, None, None);
+    app.pump();
+    app.dispatch_action(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("warnBeforeQuitting", true),
+        from_sync: false,
+    })
+    .unwrap();
+    app.take_effects();
+    for later in [
+        AppCoordinator::request_quit_from_user,
+        AppCoordinator::request_quit,
+        AppCoordinator::request_quit_to_relaunch,
+    ] {
+        app.request_quit_from_user();
+        assert!(comes_forward(&app), "the question itself");
+        later(&app);
+        assert!(comes_forward(&app), "a later quit shows it again");
+        app.end_quit_attempt(current_attempt(&app));
+        app.take_effects();
+    }
+
+    app.request_quit();
+    assert!(!comes_forward(&app), "nothing asks");
+    app.request_quit();
+    assert!(!comes_forward(&app), "an ending app stays where it is");
+    emit_confirm_downloads(&mock, first_engine_window(&app), 7);
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert!(comes_forward(&app), "the engine's question is open");
+    app.answer_downloads_question(7, true, true);
+    app.take_effects();
+    app.request_quit();
+    assert!(!comes_forward(&app), "it was answered");
+    let window = first_engine_window(&app);
+    emit_confirm_downloads(&mock, window, 8);
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert!(comes_forward(&app), "another one is open");
+    mock.emit(EngineEvent::WindowClosed { window });
+    app.pump();
+    app.take_effects();
+    app.request_quit();
+    assert!(!comes_forward(&app), "it went with its window");
+}
+
+#[test]
+fn ardia_asks_about_downloads_itself_where_the_engine_does_not() {
+    use ardia_engine::EngineBackend;
+
+    for (backend, ardia_asks) in [
+        (EngineBackend::Linux, true),
+        (EngineBackend::Windows, true),
+        (EngineBackend::Mac, false),
+    ] {
+        let (app, _) = plain_app_on(backend);
+        open_window(&app, WindowKind::Main, None, None);
+        app.pump();
+        downloading(&app, "chromium-download-1");
+        app.take_effects();
+        app.request_quit();
+        assert_eq!(app.is_shutting_down(), !ardia_asks, "{backend:?}");
+        if !ardia_asks {
+            assert_eq!(download_questions(&app), [], "{backend:?}: the engine asks");
+            continue;
+        }
+        assert_eq!(download_questions(&app), [(1, true)]);
+        app.quit_with_downloads_declined(current_attempt(&app));
+        assert!(!quits(&app) && !app.is_shutting_down(), "Cancel stays");
+        app.request_quit();
+        assert_eq!(download_questions(&app), [(1, true)], "it asks again");
+        app.quit_with_downloads_confirmed(current_attempt(&app));
+        assert!(quits(&app) && app.is_shutting_down(), "Quit quits");
+    }
+}
+
+#[test]
+fn a_repeated_system_quit_shows_the_open_question_and_never_asks_or_quits_again() {
+    let warnings = crate::close_warnings::WarningCaptureGuard::new();
+    let repeated = || EngineEvent::MenuCommand {
+        command: "terminateRepeated".into(),
+        arg: None,
+    };
+    let (app, mock) = plain_app();
+    open_window(&app, WindowKind::Main, None, None);
+    app.pump();
+    app.dispatch_action(Action::UpdateSettings {
+        patch: SettingsPatch::new().set("warnBeforeQuitting", true),
+        from_sync: false,
+    })
+    .unwrap();
+    app.take_effects();
+    let repeat = || {
+        mock.emit(repeated());
+        app.pump();
+        let effects = app.take_effects();
+        assert!(
+            effects
+                .iter()
+                .all(|effect| *effect == ShellEffect::ComeForwardToAsk { window: None }),
+            "{effects:?}"
+        );
+        assert!(warnings.take_reply().is_none(), "it never asks again");
+        effects.len()
+    };
+    assert_eq!(repeat(), 0, "no quit is open");
+    mock.emit(system_quit());
+    app.pump();
+    assert!(comes_forward(&app), "the question itself");
+    let _unanswered = warnings.take_reply().expect("the quit asks");
+    let asking = current_attempt(&app);
+    for _ in 0..2 {
+        assert_eq!(repeat(), 1, "the open question comes forward");
+        assert_eq!(current_attempt(&app), asking, "it is still the same one");
+    }
+    assert!(terminate_answers(&mock).is_empty() && !app.is_shutting_down());
+    app.end_quit_attempt(asking);
+    app.take_effects();
+    assert_eq!(terminate_answers(&mock), [false]);
+    assert_eq!(repeat(), 0, "it was answered");
 }
 
 #[test]
@@ -2722,4 +2933,47 @@ fn a_pinned_tab_keeps_its_home_over_a_blank_address_only_until_a_document_commit
         "about:blank",
         "a committed about:blank replaces the trusted address it navigated away from"
     );
+}
+
+#[test]
+fn a_link_from_another_app_opens_little_ardia_where_it_was_clicked() {
+    use crate::little_handoff::link_pointer;
+    use ardia_engine::LinkActivation;
+
+    const CLICKED: [f64; 2] = [-640.0, 200.0];
+    let link = |url: &str, pointer| EngineEvent::OpenUrls {
+        urls: vec![url.into()],
+        sender: None,
+        activation: LinkActivation::Normal,
+        pointer,
+    };
+    let handed = EngineEvent::ContinuedActivity {
+        url: "https://handed.example/".into(),
+        pointer: Some(CLICKED),
+    };
+    for (event, expected) in [
+        (
+            link("https://clicked.example/", Some(CLICKED)),
+            Some(CLICKED),
+        ),
+        (link("https://elsewhere.example/", None), None),
+        (handed, Some(CLICKED)),
+    ] {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let (app, mock) = unstarted_app("link-pointer");
+        app.start();
+        app.pump();
+        app.dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("openLinksInLittleArdia", true),
+            from_sync: false,
+        })
+        .unwrap();
+        let before = app.store.snapshot().window_order.clone();
+        mock.emit(event.clone());
+        app.pump();
+        let opened = app.store.snapshot().window_order.clone();
+        let little = opened.iter().find(|id| !before.contains(id)).unwrap();
+        assert_eq!(link_pointer(little), expected, "{event:?}");
+        crate::little_handoff::forget_opening(little);
+    }
 }

@@ -68,7 +68,7 @@ impl Tx<'_> {
                 tab.page = TabPage::IDLE;
             }
             None => {
-                if let Some(url) = spec.url.as_deref().map(|u| self.resolve_url(u))
+                if let Some(url) = spec.url.as_deref().map(|u| self.resolve_url(u, &profile))
                     && !url.is_empty()
                 {
                     tab.url = url;
@@ -89,7 +89,7 @@ impl Tx<'_> {
             if let Some(home) = spec
                 .pinned_url
                 .as_deref()
-                .and_then(|u| pin_address(&self.resolve_url(u)))
+                .and_then(|u| pin_address(&self.resolve_url(u, &profile)))
             {
                 tab.pinned_url = Some(home);
             } else if tab.pinned_url.is_none() {
@@ -378,6 +378,11 @@ impl Tx<'_> {
         if !target.kind.has_tabs() {
             return Err(ActionError::Invalid("this window doesn't hold tabs"));
         }
+        if target.kind == WindowKind::LittleArdia && target.id != tab.window_id {
+            return Err(ActionError::Invalid(
+                "a Little Ardia window holds only its own tab",
+            ));
+        }
         if target.kind == WindowKind::Incognito && !tab.profile_id.is_incognito()
             || (tab.profile_id.is_incognito() && target.id != tab.window_id)
         {
@@ -395,6 +400,7 @@ impl Tx<'_> {
             }
             let gone = HashSet::from([id.clone()]);
             self.settle_peeks(&gone);
+            self.part_split_half(id);
             self.leave_splits(id, &gone);
             let left = groups::leave_groups(&self.s.groups, &gone);
             self.set_groups(left);
@@ -436,9 +442,23 @@ impl Tx<'_> {
             {
                 self.close_window(&from, false);
             }
-            self.activate(id);
+            if !self.arrives_behind(&tab.profile_id, id, window) {
+                self.activate(id);
+            }
         }
         Ok(())
+    }
+
+    fn arrives_behind(&mut self, profile: &ProfileId, id: &TabId, window: &WindowId) -> bool {
+        if !self.moves_behind || self.s.active_tab(window.as_str()).is_none() {
+            return false;
+        }
+        if let Some(w) = self.window_mut(window) {
+            w.active_tab_ids
+                .entry(profile.clone())
+                .or_insert_with(|| id.clone());
+        }
+        true
     }
 
     pub(super) fn navigate(&mut self, id: &TabId, input: &str) -> Result<(), ActionError> {
@@ -467,7 +487,7 @@ impl Tx<'_> {
                 Ok(())
             };
         }
-        let url = self.resolve_url(input);
+        let url = self.resolve_url(input, &tab.profile_id);
         if url.is_empty() {
             return Err(ActionError::Invalid("there is nothing to open"));
         }
@@ -552,7 +572,8 @@ impl Tx<'_> {
         }
         let tab = self.require_tab(id)?;
         let filled_blank_little = tab.url.is_empty()
-            && update.url.as_deref().is_some_and(|u| !u.is_empty())
+            && (update.opened_by_page == Some(true)
+                || update.url.as_deref().is_some_and(|u| !u.is_empty()))
             && self.s.windows.get(&tab.window_id).is_some_and(|w| {
                 w.kind == WindowKind::LittleArdia
                     && w.chrome.command_bar.open
@@ -571,13 +592,19 @@ impl Tx<'_> {
         let restore_taken = tab.page.pending_restore().is_some()
             && (update.history_taken || matches!(update.engine_tab_id, Some(Some(_))));
         let gains_page = update.url.is_some() && !tab.page.has_page();
-        let topics = if persisted || cosmetic || restore_taken || gains_page {
-            Topics::TABS | Topics::LIVE
-        } else {
-            Topics::LIVE
-        };
+        let forgets_home = update.url.is_some() && tab.went_home_at.is_some();
+        let page_made = update
+            .opened_by_page
+            .is_some_and(|by_page| by_page != tab.live.opened_by_page);
+        let topics =
+            if persisted || cosmetic || restore_taken || gains_page || forgets_home || page_made {
+                Topics::TABS | Topics::LIVE
+            } else {
+                Topics::LIVE
+            };
         let now = self.now;
-        self.edit_tab(id, topics, !persisted && !restore_taken, |t| {
+        let cosmetic_only = !persisted && !restore_taken && !forgets_home;
+        self.edit_tab(id, topics, cosmetic_only, |t| {
             t.note_link_navigation(&update, now);
             t.update_new_tab_home(&update);
             if restore_taken || persisted {
@@ -592,6 +619,7 @@ impl Tx<'_> {
                     t.page.request(requested);
                 }
                 t.url = url;
+                t.went_home_at = None;
                 t.live.navigation = None;
             }
             if let Some(title) = update.title {
@@ -603,6 +631,7 @@ impl Tx<'_> {
                 t.remember_pinned_favicon();
             }
             let live = &mut t.live;
+            live.opened_by_page = update.opened_by_page.unwrap_or(live.opened_by_page);
             if let Some(v) = update.loading {
                 live.loading = v;
             }
@@ -679,12 +708,15 @@ impl Tx<'_> {
             }
             let discarded = !self.s.in_pinned_container(id.as_str());
             if let Some(t) = self.tab_mut(id) {
+                if t.engine.is_none() && t.page.adopted_from() == Some(PageEngine::Webkit) {
+                    t.engine = Some(PageEngine::Webkit);
+                }
                 t.page = TabPage {
                     kind: PageKind::Asleep,
                     wake: t.page.wake.clone(),
                     nav: None,
                     nav_seq: 0,
-                    made_by: None,
+                    made_by: t.page.made_by.filter(|made| *made == PageEngine::Webkit),
                 };
                 t.live.loading = false;
                 t.live.discarded = discarded;
@@ -761,13 +793,13 @@ impl Tx<'_> {
                 ..NewTab::restoring(snapshot)
             },
         )?;
-        let requested = tab.page.navigation().unwrap_or(&tab.url).to_owned();
+        let requested = page_holder.page.navigation().unwrap_or(&page_holder.url);
         if let Some(t) = self.tab_mut(&new) {
             t.page = if t.url.is_empty() {
                 TabPage::LOADED
             } else {
                 let mut copied = TabPage::ADOPTED;
-                copied.request(&requested);
+                copied.request(requested);
                 copied.made_by = page_holder.page.adopted_from();
                 copied
             };
@@ -1195,6 +1227,7 @@ fn only_page_details_changed(before: &Tab, after: &Tab) -> bool {
     before.url == after.url
         && before.page == after.page
         && before.live.navigation == after.live.navigation
+        && before.live.opened_by_page == after.live.opened_by_page
 }
 
 fn only_progress_changed(before: &Tab, after: &Tab) -> bool {

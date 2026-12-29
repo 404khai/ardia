@@ -6,13 +6,19 @@ use crate::shell::{
 impl ShellBackend for Shell {
     const QUIT_WORDS: (&str, &str) = ("Exit", "exit");
     const SHOW_ONBOARDING_INTRO: bool = false;
+    const NEW_WINDOWS_ASK_FOR_THE_FRONT: bool = true;
+    const QUIT_QUESTIONS_ARE_APP_WIDE: bool = false;
 
     fn install_identity(cx: &mut App) {
         cx.set_app_identity(WINDOWS_APP_ID, WINDOWS_APP_NAME);
     }
 
-    fn utility_placement(_: UtilityWindowKind) -> Option<ardia_ui::UtilityPlacement> {
-        None
+    fn utility_placement(
+        kind: UtilityWindowKind,
+        data_dir: Option<&std::path::Path>,
+        cx: &App,
+    ) -> Option<ardia_ui::UtilityPlacement> {
+        crate::window_frames::saved_utility_placement(kind, data_dir, true, cx)
     }
 
     fn install_controls(_: &mut App, _: ShellMode, _: &Arc<AppCoordinator>) {}

@@ -33,7 +33,7 @@ impl ThemeName {
     }
 }
 
-fn file_name(name: &str) -> bool {
+pub(crate) fn file_name(name: &str) -> bool {
     let mut chars = name.chars();
     chars
         .next()
@@ -109,13 +109,18 @@ pub struct ConfigTheme {
     data_dir: Option<PathBuf>,
     config_dir: PathBuf,
     cli_dir: Option<PathBuf>,
+    hooks_dirs: Vec<PathBuf>,
     on_change: Box<dyn Fn() + Send + Sync>,
     shown: Mutex<Shown>,
     reconciling: Mutex<()>,
     watch: Mutex<Watch>,
-    watched: Mutex<Vec<String>>,
+    watched: Mutex<watching::Watched>,
     #[cfg(test)]
     meanwhile: Mutex<Option<watching::Meanwhile>>,
+    #[cfg(test)]
+    at_each_step: Mutex<Option<watching::AtStep>>,
+    #[cfg(test)]
+    applied: Mutex<Option<ThemeRoles>>,
     problems_hook: Mutex<Option<ProblemsHook>>,
     width_hook: Mutex<Option<WidthHook>>,
     settings_hook: Mutex<Option<SettingsHook>>,
@@ -135,13 +140,18 @@ impl ConfigTheme {
         ConfigTheme {
             config_dir,
             cli_dir: None,
+            hooks_dirs: Vec::new(),
             on_change: Box::new(on_change),
             shown: Mutex::new(Shown::default()),
             reconciling: Mutex::new(()),
             watch: Mutex::new(Watch::default()),
-            watched: Mutex::new(Vec::new()),
+            watched: Mutex::new(watching::Watched::default()),
             #[cfg(test)]
             meanwhile: Mutex::new(None),
+            #[cfg(test)]
+            at_each_step: Mutex::new(None),
+            #[cfg(test)]
+            applied: Mutex::new(None),
             problems_hook: Mutex::new(None),
             data_dir: None,
             width_hook: Mutex::new(None),
@@ -152,6 +162,11 @@ impl ConfigTheme {
 
     fn with_command_line_dir(mut self, dir: Option<PathBuf>) -> Self {
         self.cli_dir = dir;
+        self
+    }
+
+    fn with_hooks_dirs(mut self, dirs: Vec<PathBuf>) -> Self {
+        self.hooks_dirs = dirs;
         self
     }
 
@@ -308,7 +323,7 @@ impl ConfigTheme {
         let mut used = UsedWatcher::default();
         let changed = {
             let _one_at_a_time = self.reconciling.lock();
-            self.reconcile_held(&mut used)
+            self.until_the_watch_holds(|| self.reconcile_held(&mut used))
         };
         drop(used);
         changed
@@ -324,6 +339,8 @@ impl ConfigTheme {
         if self.stopped() {
             return false;
         }
+        #[cfg(test)]
+        self.at_step(watching::Step::ConfigRead);
         if let Some(doc) = &settings {
             problems.extend(self.read_settings(doc));
         }
@@ -337,6 +354,7 @@ impl ConfigTheme {
                     shown.problems = problems.clone();
                 }
                 drop(shown);
+                self.follow_links(&ThemeName::Own, used);
                 self.tell_problems(&problems);
                 return false;
             };
@@ -344,6 +362,8 @@ impl ConfigTheme {
             (choice, std::mem::take(&mut shown.last_good))
         };
         let roles = Self::roles_of(&dir, &name, &mut last_good, &mut problems);
+        #[cfg(test)]
+        self.at_step(watching::Step::ThemeRead);
         self.follow_links(&name, used);
         let key = name.key();
         let mut shown = self.shown.lock();
@@ -363,6 +383,8 @@ impl ConfigTheme {
         let (changed, next_sidebar_width) = {
             #[cfg(test)]
             let _base_theme_lock = lock_base_theme();
+            #[cfg(test)]
+            self.applied.lock().clone_from(&roles);
             let width_before = ardia_theme::theme_look::configured_width();
             let restyled = theme_file::set_base_theme(roles);
             let relooked = ardia_theme::theme_look::set_active_look(look.clone());
@@ -393,43 +415,6 @@ impl ConfigTheme {
             (self.on_change)();
         }
         changed
-    }
-
-    pub(crate) fn watch_paths(&self, name: &ThemeName) -> Vec<String> {
-        let mut paths = Vec::new();
-        let mut linked = Vec::new();
-        for dir in std::iter::once(&self.config_dir).chain(&self.cli_dir) {
-            paths.extend([dir.clone(), dir.join("themes")]);
-            linked.extend([dir.join(CONFIG_FILE), dir.join("themes")]);
-            if let ThemeName::File(theme) = name {
-                linked.push(dir.join(format!("themes/{theme}.json")));
-            }
-        }
-        for path in linked {
-            if let Ok(real) = std::fs::canonicalize(&path) {
-                paths.push(if real.is_dir() {
-                    real
-                } else {
-                    real.parent().map(Path::to_path_buf).unwrap_or(real)
-                });
-            } else if let Ok(target) = std::fs::read_link(&path) {
-                let target = path.parent().map_or(target.clone(), |at| at.join(&target));
-                if let Some(folder) = target
-                    .ancestors()
-                    .skip(1)
-                    .find_map(|folder| std::fs::canonicalize(folder).ok())
-                {
-                    paths.push(folder);
-                }
-            }
-        }
-        let mut paths: Vec<String> = paths
-            .into_iter()
-            .map(|p| p.to_string_lossy().into_owned())
-            .collect();
-        paths.sort();
-        paths.dedup();
-        paths
     }
 }
 
@@ -502,6 +487,10 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         coordinator.config.data_dir.as_deref(),
     )
     .filter(|_| !coordinator.config.scratch);
+    let hooks_dirs =
+        crate::plugins::folders::hooks_folders(&config_dir, coordinator.config.data_dir.as_deref())
+            .filter(|_| !coordinator.config.scratch)
+            .collect();
     let theme = ConfigTheme::new(config_dir, move || {
         if let Some(c) = signal.upgrade() {
             c.theme_stale();
@@ -509,6 +498,7 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
         }
     })
     .with_command_line_dir(command_line_dir)
+    .with_hooks_dirs(hooks_dirs)
     .with_data_dir(coordinator.config.data_dir.clone());
     let theme = Arc::new(theme);
     let sizer: Weak<AppCoordinator> = Arc::downgrade(coordinator);
@@ -572,10 +562,10 @@ pub fn wired(coordinator: &Arc<AppCoordinator>, config_dir: PathBuf) -> Arc<Conf
     theme
 }
 
-pub fn stop() {
+pub(crate) fn stop(stops: &mut crate::quit_stops::Stops) {
     let current = CURRENT.lock().take();
     if let Some(theme) = current {
-        theme.stop();
+        theme.stop_for_quit(stops);
     }
 }
 
@@ -643,9 +633,9 @@ mod tests {
                 ardia_theme::tokens::roles(dark).tab_selected
             );
         }
-        let paths = theme.watch_paths(&theme.shown_name().unwrap());
-        for path in [&cli, &cli.join("themes")] {
-            assert!(paths.contains(&path.to_string_lossy().into_owned()));
+        let watched = theme.to_watch(&theme.shown_name().unwrap());
+        for path in [cli.join(CONFIG_FILE), file.clone()] {
+            assert!(watched.reports(&path), "{}", path.display());
         }
         std::fs::write(&file, "{}").unwrap();
         assert!(theme.reconcile());
@@ -701,7 +691,7 @@ mod tests {
         theme.on_folder_changed(move || tell.store(true, Ordering::SeqCst));
         theme.watch();
         crate::folder_watch::write_until_seen(
-            |touch| std::fs::write(config.join("other.txt"), touch.to_string()).unwrap(),
+            |touch| std::fs::write(config.join("hooks.json"), touch.to_string()).unwrap(),
             || told.load(Ordering::SeqCst),
             "a report from before the stop",
         );
@@ -716,10 +706,15 @@ mod tests {
             || reading.load(Ordering::SeqCst),
             "the config folder's change being read",
         );
-        theme.stop();
+        let mut stops = crate::quit_stops::Stops::new();
+        theme.stop_for_quit(&mut stops);
         assert!(
             reading.load(Ordering::SeqCst),
             "stopping waited for the folder's reader"
+        );
+        assert!(
+            !stops.ended_by(std::time::Instant::now()),
+            "a quit counts the folder's reader as ended"
         );
         let _ = release.send(());
         let deadline = std::time::Instant::now() + Duration::from_secs(20);

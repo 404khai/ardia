@@ -5,8 +5,9 @@ use ardia_engine::{BrowserEngine, EngineTabId};
 use ardia_state::TabId;
 use ardia_state::actions::Action;
 use ardia_state::windows::WindowKind;
+use futures::future::pending;
 
-use super::leaving::{Answer, ask_page, end_silent_pages};
+use super::leaving::{Answer, Decision, ask_page, document_of, end_silent_pages, needs_question};
 use super::{AppCoordinator, LeaveState, action_name};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -157,7 +158,7 @@ impl AppCoordinator {
                         .map(|engine_tab| (tab.clone(), *engine_tab))
                 })
                 .filter(|(_, engine_tab)| {
-                    bridge.leave_states.get(engine_tab) != Some(&LeaveState::Confirmed)
+                    !(bridge.leave_states.get(engine_tab)).is_some_and(|state| state.may_close())
                 })
                 .collect()
         };
@@ -186,11 +187,7 @@ impl AppCoordinator {
         }
         let asking: Vec<(TabId, EngineTabId)> = live
             .into_iter()
-            .filter(|(_, engine_tab)| {
-                engine
-                    .tab_info(*engine_tab)
-                    .is_ok_and(|info| info.asks_before_leaving)
-            })
+            .filter(|(_, engine_tab)| needs_question(&engine, *engine_tab))
             .collect();
         if asking.is_empty() {
             return false;
@@ -229,20 +226,22 @@ impl AppCoordinator {
                     return;
                 }
                 log::info!("{tab} asks before it closes");
-                let leave = match ask_page(&me, &engine, &tab, engine_tab).await {
-                    Answer::Leaves => true,
-                    Answer::Stays => false,
+                let document = document_of(&engine, engine_tab);
+                let reply = match ask_page(&me, &engine, &tab, engine_tab, &pending()).await {
+                    Answer::Replied(reply) => reply,
                     Answer::Silent(page) => {
                         silent.push(page);
                         continue;
                     }
                 };
-                log::info!("{tab} {}", if leave { "leaves" } else { "stays" });
+                log::info!("{tab}: {reply:?}");
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };
-                if leave {
-                    coordinator.page_leaves(engine_tab);
+                if reply == Decision::Gone {
+                    coordinator.page_stays(&tab, engine_tab);
+                } else if reply == Decision::Leaves {
+                    coordinator.page_leaves(engine_tab, document);
                     leaving.push((tab.clone(), engine_tab));
                     if !all_or_nothing {
                         coordinator.retire_left(&mut leaving, &engine);
@@ -261,7 +260,9 @@ impl AppCoordinator {
             let closes = |app: &AppCoordinator, staying: &[TabId]| {
                 app.pages_closed_after_asking(&action, &all, staying)
             };
-            leaving.extend(end_silent_pages(&me, &engine, &mut silent, &mut staying, closes).await);
+            leaving.extend(
+                end_silent_pages(&me, &engine, &mut silent, &mut staying, &pending(), closes).await,
+            );
             let Some(coordinator) = me.upgrade() else {
                 return;
             };
@@ -270,10 +271,16 @@ impl AppCoordinator {
                 coordinator.restore_fronts(&fronts, &asked_tabs);
             }
             if !all_or_nothing || !closes(&coordinator, &staying).is_empty() {
-                let confirmed = leaving
-                    .iter()
-                    .map(|(_, engine_tab)| (*engine_tab, LeaveState::Confirmed));
-                coordinator.bridge.lock().leave_states.extend(confirmed);
+                for (_, engine_tab) in &leaving {
+                    let mut bridge = coordinator.bridge.lock();
+                    let states = &mut bridge.leave_states;
+                    if !states
+                        .get(engine_tab)
+                        .is_some_and(|state| state.may_close())
+                    {
+                        states.insert(*engine_tab, LeaveState::Confirmed);
+                    }
+                }
                 coordinator.retire_left(&mut leaving, &engine);
             } else {
                 let mut bridge = coordinator.bridge.lock();
@@ -375,12 +382,14 @@ impl AppCoordinator {
             .unwrap_or_default()
     }
 
-    pub(super) fn page_leaves(&self, page: EngineTabId) {
-        let mut bridge = self.bridge.lock();
-        bridge.leave_states.insert(page, LeaveState::Confirmed);
+    pub(super) fn page_leaves(&self, page: EngineTabId, document: Option<i32>) {
+        let agreed = document.map_or(LeaveState::Confirmed, |document| LeaveState::Agreed {
+            document,
+        });
+        self.bridge.lock().leave_states.insert(page, agreed);
     }
 
-    pub(super) fn page_stays(&self, tab: &TabId, page: EngineTabId) {
+    pub(crate) fn page_stays(&self, tab: &TabId, page: EngineTabId) {
         let mut bridge = self.bridge.lock();
         bridge.leave_states.remove(&page);
         if let Some(runtime) = bridge.tab_runtime.get_mut(tab) {

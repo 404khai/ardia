@@ -8,7 +8,7 @@ pub struct HostedWindow {
     pub view: usize,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ShellEffect {
     OpenBrowserWindow {
         window: WindowId,
@@ -19,6 +19,9 @@ pub enum ShellEffect {
         window: WindowId,
     },
     FocusWindow {
+        window: WindowId,
+    },
+    FocusWindowBehindWebApp {
         window: WindowId,
     },
     FocusWindowWithToken {
@@ -58,11 +61,14 @@ pub enum ShellEffect {
     DismissQuitQuestion {
         attempt: u64,
     },
+    ComeForwardToAsk {
+        window: Option<WindowId>,
+    },
     PluginPageMenu(TabId),
     InstallMenu,
     Copy(String),
     CopyDiagnostics(String),
-    CopyImage(Vec<u8>),
+    CopyImage(crate::capture::ImageCopy),
     Quit,
     WindowsRanOut,
     SyntheticInput {
@@ -86,6 +92,9 @@ pub enum ShellEffect {
         window: WindowId,
         command: String,
         hold: u64,
+        pressed: Vec<String>,
+        is_repeat: bool,
+        key_hold: gpui::KeyHold,
     },
     AskControlPeer {
         question: crate::control_doorbell::Question,
@@ -100,7 +109,7 @@ pub enum ShellEffect {
         request: crate::path_picker::PathRequest,
     },
     ChooseFilesToOpen {
-        window: Option<WindowId>,
+        ask: crate::path_picker::OpenFileAsk,
         private: bool,
     },
     DisplayOptions(ardia_ui::look::DisplayOptions),

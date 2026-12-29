@@ -240,6 +240,10 @@ pub fn home_dir() -> Option<PathBuf> {
         .or_else(account_home)
 }
 
+pub fn earlier_config_folders() -> Vec<PathBuf> {
+    platform::earlier_config_folders()
+}
+
 pub fn config_dir_for(data_dir: &Path, scratch: bool) -> PathBuf {
     let config_home = platform::config_home();
     config_dir_in(
@@ -288,17 +292,21 @@ pub struct FoundFile {
     pub ignored: usize,
 }
 
-pub fn hooks_file(config_dir: &Path, data_dir: &Path) -> FoundFile {
-    let nested = command_line_config_dir(config_dir, Some(data_dir));
+pub fn hooks_folders(config_dir: &Path, data_dir: Option<&Path>) -> impl Iterator<Item = PathBuf> {
+    let nested = command_line_config_dir(config_dir, data_dir);
     let home = nested
         .is_some()
         .then(|| user_config_dir(None, home_dir().as_deref()))
         .flatten();
+    std::iter::once(config_dir.to_owned())
+        .chain(nested)
+        .chain(home)
+}
+
+pub fn hooks_file(config_dir: &Path, data_dir: &Path) -> FoundFile {
     first_present(
         ardia_state::automation_rules::HOOKS_FILE,
-        std::iter::once(config_dir.to_owned())
-            .chain(nested)
-            .chain(home),
+        hooks_folders(config_dir, Some(data_dir)),
     )
     .unwrap_or_else(|| FoundFile {
         path: config_dir.join(ardia_state::automation_rules::HOOKS_FILE),
