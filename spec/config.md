@@ -21,9 +21,18 @@ The app's test beside it reads it. The `ardia` command tests against a copy of t
 
 `hooks.json` on Linux is the first one found in: `${XDG_CONFIG_HOME:-~/.config}/ardia/`, the nested `config/` folder
 above, `~/.config/ardia/`. The app logs when it leaves another one unused. No other file has this fallback: settings
-and plugins come only from the app's own folder. The app watches all three places, but in a `~/.config/ardia/` that
-isn't its own only `hooks.json` and the links on the way to it, so a link into a large folder tree doesn't use up the
-system's file watches.
+and plugins come only from the app's own folder. The app watches all three places.
+
+On Linux and Windows the app watches single files in these folders: `config.json`, `hooks.json` and the file of the
+chosen theme, with the links on the way to each. It never watches the folder with everything in it: on Linux
+`~/.config/ardia/` can also hold the browser profile of an earlier version, and a link can lead into a large folder
+tree (#19121).
+
+macOS can only watch whole folder trees (FSEvents), so there the app keeps watching the config folder. The browser
+profile isn't in it on macOS, but in `~/Library/Application Support/`. A link's target is watched as a single file there
+too, with one exception: `config.json`, the chosen theme or `hooks.json` can link to a file that doesn't exist yet, in a
+folder that also holds the config folder, such as `~` or `~/.config`. Creating or editing that file isn't noticed then.
+It is read at the next change in the config folder, such as saving `config.json` again, or at the next start.
 
 `hooks.json` can be a link on every system, as in a dotfiles setup. A change to the file behind it, or to a link on the
 way there, counts at once. The app watches that file and those links, not the folder they are in.
