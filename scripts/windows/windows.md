@@ -108,10 +108,28 @@ files setup can't unpack), and the next
 launch explains it. An update only installs after the user asks for it, so a blocked one isn't retried on its own. The
 automatic toggle, the channel and
 the check times live in `<data dir>\update-settings.json`, written in order by a writer thread through a uniquely named
-staging file and flushed when Ardia stops. Builds before this one have no updater, so they need one manual install. The installers carry no
-Authenticode signature yet (#7402, #2109): they are trusted through the pinned Ed25519 key and SHA-256 only. The Release
+staging file and flushed when Ardia stops. Builds before this one have no updater, so they need one manual install.
+The updater still checks the pinned Ed25519 key and SHA-256 only (#7402, #2109). The Release
 workflow's `windows-sign` job signs the feed and `publish.sh` uploads it (the release skill, step 5e). Watch
 `windows_update_checks`, `_check_failures`, `_downloads`, `_download_failures`, `_installs` and `_install_failures`.
+
+## Windows Authenticode signing
+
+The owner runs [Windows SignPath](../../.github/workflows/windows-signpath.yml) from Actions on the reviewed revision.
+Leave `version` blank for `ARDIA_VERSION` or override it. The build number always comes from `ARDIA_BUILD` in
+`version.env`. Start with `test-signing` and `x64`. The workflow checks the embedded signatures against Ardia's
+self-signed **Test certificate 2026** without installing it. Share the successful run and both signing request
+links in its summary with SignPath Foundation for review. Never distribute test-signed installers.
+
+Release signing stops before submitting a request until the production certificate is pinned. Once the Foundation
+imports **Release certificate 2026**, verify its public certificate in SignPath. In a reviewed change to
+`windows-signpath.yml`, set `RELEASE_SUBJECT` to its full Windows subject and `RELEASE_THUMBPRINT` to its
+40-digit hexadecimal thumbprint without spaces. Then select `release-signing` and `both`. The
+[approver](../../SECURITY.md#code-signing-policy) checks each architecture's `windows-binaries` request, then
+its `windows-installer` request in SignPath. Release signatures must pass `signtool verify /pa`.
+Download `windows-<policy>-<cpu>` for the signed installer and its SHA-256 file and
+`windows-signpath-symbols-<cpu>` for the matching app and update verifier symbols. This workflow publishes
+neither a release nor an update feed.
 
 ## The engine in the app
 
@@ -607,7 +625,7 @@ A test instance needs all of:
   React Native app's `%LOCALAPPDATA%\Ardia` and `%APPDATA%\Ardia` an upgraded install may still hold);
 - a test build: an `Ardia.test-build` file beside `Ardia.exe`.
 
-Windows builds are not signed yet, and the alpha publishes the exact installer CI built and tested, so no build flag
+The alpha publishes the exact installer CI built and tested, so no build flag
 can tell a published build from a tested one. The marker does instead: CI's tour step writes it into a copy of the
 assembled build before `tour-webui.ps1` runs it, `smoke-gpui.ps1` runs its packaged feature checks on a marked
 hard-link copy (`New-GpuiTestCopy`) so the engine opens `ARDIA_REMOTE_DEBUGGING_PORT` while the shippable folder
@@ -746,4 +764,4 @@ links) and the `ac_linux_content_hooks.h` header
    cookies, and HTML and CSV files; what is left is listed under Import from another browser.
 6. An installer exists (`scripts/windows/make-installer.ps1`, Inno Setup, per user, no admin prompt; CI builds
    `Ardia-Setup-<cpu>.exe` and installs and uninstalls it), every release ships them and refreshes the feed, and the
-   app updates itself from it (Updates, below). Left: signing both.
+   app updates itself from it (Updates, above). Production Authenticode signing and updater verification are tracked in #7402.

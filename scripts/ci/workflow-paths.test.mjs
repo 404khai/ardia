@@ -7161,6 +7161,7 @@ test("every release workflow gates every entry job to its allowlist file", () =>
   }
   const gates = [
     ["release.yml", ".github/OWNER.td", owners],
+    ["windows-signpath.yml", ".github/OWNER.td", owners],
     ["ios-release.yml", ".github/MOBILE_RELEASERS.td", mobileReleasers],
     ["android-release.yml", ".github/MOBILE_RELEASERS.td", mobileReleasers],
     ["mobile-release.yml", ".github/MOBILE_RELEASERS.td", mobileReleasers],

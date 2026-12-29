@@ -912,7 +912,8 @@ jobs:
             "scripts/windows/pe-imports.test.ps1",
             "scripts/windows/inno-compiler.test.ps1",
             "scripts/windows/smoke-gpui.test.ps1",
-            "scripts/windows/update-verify.test.ps1"
+            "scripts/windows/update-verify.test.ps1",
+            "scripts/windows/verify-authenticode.test.ps1"
           )) {
             $global:LASTEXITCODE = 0
             & $test
